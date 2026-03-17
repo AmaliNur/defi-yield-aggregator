@@ -1,0 +1,150 @@
+version: "3.9"
+
+x-dagster-image: &dagster_image
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: defi-yield-aggregator:local
+  pull_policy: never
+
+x-dagster-service: &dagster_service
+  <<: *dagster_image
+  env_file:
+    - .env
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - dagster_home:/opt/dagster/dagster_home
+    - dagster_logs:/opt/dagster/logs
+    - ./conf/dagster/dagster.yaml:/opt/dagster/dagster_home/dagster.yaml:ro
+
+services:
+  postgres:
+    image: postgres:15
+    container_name: defi_yield_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./sql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  dagster-code:
+    <<: *dagster_service
+    container_name: defi_yield_dagster_code
+    restart: unless-stopped
+    command:
+      [
+        "dagster",
+        "api",
+        "grpc",
+        "-h",
+        "0.0.0.0",
+        "-p",
+        "4000",
+        "-m",
+        "defi_yield_aggregator.definitions"
+      ]
+
+  dagster-webserver:
+    <<: *dagster_service
+    container_name: defi_yield_dagster_webserver
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dagster-code:
+        condition: service_started
+    command:
+      [
+        "dagster-webserver",
+        "-h",
+        "0.0.0.0",
+        "-p",
+        "3000",
+        "-w",
+        "/app/conf/dagster/workspace.yaml"
+      ]
+    ports:
+      - "3000:3000"
+
+  dagster-daemon:
+    <<: *dagster_service
+    container_name: defi_yield_dagster_daemon
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      dagster-code:
+        condition: service_started
+    command:
+      [
+        "dagster-daemon",
+        "run",
+        "-w",
+        "/app/conf/dagster/workspace.yaml"
+      ]
+
+  superset-init:
+    image: apache/superset:4.1.1
+    container_name: defi_yield_superset_init
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - superset_home:/app/superset_home
+      - ./conf/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+    command:
+      - /bin/sh
+      - -c
+      - |
+        pip install --no-cache-dir psycopg2-binary &&
+        superset db upgrade &&
+        superset fab create-admin \
+          --username "$$SUPERSET_ADMIN_USERNAME" \
+          --firstname "Admin" \
+          --lastname "User" \
+          --email "$$SUPERSET_ADMIN_EMAIL" \
+          --password "$$SUPERSET_ADMIN_PASSWORD" || true &&
+        superset init
+
+  superset:
+    image: apache/superset:4.1.1
+    container_name: defi_yield_superset
+    restart: unless-stopped
+    env_file:
+      - .env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+    volumes:
+      - superset_home:/app/superset_home
+      - ./conf/superset/superset_config.py:/app/pythonpath/superset_config.py:ro
+    command:
+      - /bin/sh
+      - -c
+      - |
+        pip install --no-cache-dir psycopg2-binary &&
+        exec /usr/bin/run-server.sh
+    ports:
+      - "8088:8088"
+
+volumes:
+  postgres_data:
+  superset_home:
+  dagster_home:
+  dagster_logs:
