@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from defi_yield_aggregator.utils.ids import make_canonical_pool_id
 from defi_yield_aggregator.utils.strings import slugify
@@ -34,6 +34,18 @@ class DefiLlamaPoolRecord(BaseModel):
     stablecoin: bool | None = None
     exposure: str | None = None
     category: str | None = None
+
+    @field_validator("reward_tokens", "underlying_tokens", mode="before")
+    @classmethod
+    def normalize_optional_token_lists(cls, value):
+        """Нормализовать null-значения списков токенов из внешнего API.
+
+        DeFiLlama иногда возвращает rewardTokens/underlyingTokens = null.
+        Для внутренней модели проекта такие значения безопасно приводятся
+        к пустому списку, чтобы extractor не падал на валидации.
+        """
+
+        return [] if value is None else value
 
     @property
     def protocol_slug(self) -> str:
@@ -138,3 +150,87 @@ class YieldSnapshotRecord(BaseModel):
     source_name: str
     extracted_at: datetime
     quality_status: str
+
+
+class YieldSnapshotEnrichmentInput(BaseModel):
+    snapshot_ts: datetime
+    pool_id: str
+    protocol_slug: str
+    chain_slug: str
+    symbol: str | None
+    pool_type: str | None
+    stablecoin: bool | None
+    exposure: str | None
+    tvl_usd: float | None
+    apy_base: float | None
+    apy_reward: float | None
+    apy_total: float | None
+    source_name: str
+    extracted_at: datetime
+    quality_status: str
+
+
+class EnrichedYieldSnapshotRecord(BaseModel):
+    snapshot_ts: datetime
+    pool_id: str
+    protocol_slug: str
+    chain_slug: str
+    symbol: str | None
+    pool_type: str | None
+    stablecoin: bool | None
+    exposure: str | None
+    tvl_usd: float | None
+    apy_base: float | None
+    apy_reward: float | None
+    apy_total: float | None
+    source_name: str
+    extracted_at: datetime
+    source_quality_status: str
+    quality_status: str
+    quality_score: int
+    apy_delta_prev: float | None
+    tvl_delta_prev: float | None
+    apy_avg_24h: float | None
+    apy_avg_7d: float | None
+    tvl_avg_7d: float | None
+    apy_volatility_7d: float | None
+    observations_7d: int
+    risk_level: str
+
+
+class PoolHealthSignalRecord(BaseModel):
+    pool_id: str
+    snapshot_ts: datetime
+    protocol_slug: str
+    chain_slug: str
+    symbol: str | None
+    pool_type: str | None
+    stablecoin: bool | None
+    tvl_usd: float | None
+    apy_total: float | None
+    quality_status: str
+    quality_score: int
+    risk_level: str
+    health_signal: str
+
+
+class PoolOpportunityRecord(BaseModel):
+    pool_id: str
+    snapshot_ts: datetime
+    protocol_slug: str
+    chain_slug: str
+    symbol: str | None
+    pool_type: str | None
+    stablecoin: bool | None
+    tvl_usd: float | None
+    apy_total: float | None
+    apy_base: float | None
+    apy_reward: float | None
+    apy_avg_7d: float | None
+    apy_delta_prev: float | None
+    apy_volatility_7d: float | None
+    quality_status: str
+    quality_score: int
+    risk_level: str
+    opportunity_score: float
+    opportunity_bucket: str

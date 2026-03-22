@@ -7,9 +7,10 @@
 - чистая структура проекта с Python package layout
 - Docker Compose-стенд для PostgreSQL, Dagster и Superset
 - первый сквозной ETL-конвейер на основе **DeFiLlama**
-- слои данных `raw / stg / mart`
+- слои данных `raw / stg / int / mart`
 - детерминированные канонические идентификаторы пулов
 - идемпотентные upsert-операции и пересборка витрин
+- enriched-обработка snapshot'ов с quality/risk сигналами
 - базовые тесты для критичной логики нормализации
 
 ## Архитектура
@@ -18,7 +19,9 @@
 DeFiLlama API
     -> raw.defillama_pool_payloads
     -> stg.protocols / stg.chains / stg.pools / stg.yield_snapshots
-    -> mart.pool_latest / mart.pool_yield_daily / mart.data_freshness
+    -> int.yield_snapshots_enriched
+    -> mart.pool_latest / mart.pool_yield_daily / mart.protocol_yield_daily
+    -> mart.pool_health_signals / mart.pool_opportunities_latest / mart.data_freshness
     -> Superset dashboards
 ```
 

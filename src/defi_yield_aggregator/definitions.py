@@ -5,8 +5,12 @@ from __future__ import annotations
 from dagster import AssetSelection, Definitions, ScheduleDefinition, define_asset_job
 
 from defi_yield_aggregator.assets.defillama_assets import (
+    int_defillama_yield_snapshots_enriched,
     mart_data_freshness,
+    mart_pool_health_signals,
     mart_pool_latest,
+    mart_pool_opportunities_latest,
+    mart_protocol_yield_daily,
     mart_pool_yield_daily,
     raw_defillama_pools,
     stg_defillama_reference_data,
@@ -17,8 +21,12 @@ all_assets = [
     raw_defillama_pools,
     stg_defillama_reference_data,
     stg_defillama_yield_snapshots,
+    int_defillama_yield_snapshots_enriched,
     mart_pool_latest,
     mart_pool_yield_daily,
+    mart_protocol_yield_daily,
+    mart_pool_health_signals,
+    mart_pool_opportunities_latest,
     mart_data_freshness,
 ]
 

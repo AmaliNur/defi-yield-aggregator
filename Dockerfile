@@ -14,6 +14,7 @@ COPY conf ./conf
 RUN pip install --upgrade pip setuptools wheel \
     && pip install .
 
-RUN mkdir -p /opt/dagster/dagster_home /opt/dagster/logs
+RUN mkdir -p /opt/dagster/dagster_home /opt/dagster/logs \
+    && cp /app/conf/dagster/dagster.yaml /opt/dagster/dagster_home/dagster.yaml
 
 CMD ["dagster", "api", "grpc", "-h", "0.0.0.0", "-p", "4000", "-m", "defi_yield_aggregator.definitions"]
