@@ -1,4 +1,4 @@
-.PHONY: up down logs lint test
+.PHONY: up down logs lint test bootstrap-superset
 
 up:
 	docker compose up --build -d
@@ -14,3 +14,6 @@ lint:
 
 test:
 	pytest
+
+bootstrap-superset:
+	docker compose --profile bootstrap run --rm superset-bootstrap

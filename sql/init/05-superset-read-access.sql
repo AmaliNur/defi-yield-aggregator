@@ -1,0 +1,9 @@
+\connect analytics
+
+GRANT CONNECT ON DATABASE analytics TO superset;
+
+GRANT USAGE ON SCHEMA mart TO superset;
+GRANT SELECT ON ALL TABLES IN SCHEMA mart TO superset;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA mart
+    GRANT SELECT ON TABLES TO superset;

@@ -10,7 +10,11 @@ WTF_CSRF_ENABLED = True
 ROW_LIMIT = 5000
 FEATURE_FLAGS = {
     "ALERT_REPORTS": False,
+    "DASHBOARD_NATIVE_FILTERS": True,
+    "DASHBOARD_CROSS_FILTERS": True,
 }
+
+APP_NAME = "DeFi Yield Aggregator"
 
 # Для стартовой версии проекта достаточно простого in-process кэша.
 CACHE_CONFIG = {
