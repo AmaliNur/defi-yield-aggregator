@@ -1,8 +1,6 @@
 """Dagster assets для первого сквозного ETL-контура на базе DeFiLlama."""
 
-from __future__ import annotations
-
-from dagster import MaterializeResult, asset
+from dagster import AssetExecutionContext, MaterializeResult, asset
 
 from defi_yield_aggregator.clients.defillama_client import DefiLlamaClient
 from defi_yield_aggregator.db import get_engine
@@ -10,8 +8,8 @@ from defi_yield_aggregator.models.defillama import ExtractBatch
 from defi_yield_aggregator.repository.analytics_repository import AnalyticsRepository
 from defi_yield_aggregator.settings import get_settings
 from defi_yield_aggregator.transforms.defillama import (
-    build_enriched_yield_snapshot_records,
     build_chain_records,
+    build_enriched_yield_snapshot_records,
     build_pool_health_signal_records,
     build_pool_opportunity_records,
     build_pool_records,
@@ -25,7 +23,7 @@ def _get_repository() -> AnalyticsRepository:
 
 
 @asset(group_name="raw", compute_kind="http")
-def raw_defillama_pools(context) -> ExtractBatch:
+def raw_defillama_pools(context: AssetExecutionContext) -> ExtractBatch:
     """Получить актуальный список пулов DeFiLlama и сохранить сырой payload."""
 
     settings = get_settings()
@@ -41,7 +39,7 @@ def raw_defillama_pools(context) -> ExtractBatch:
 
 @asset(group_name="stg", compute_kind="python")
 def stg_defillama_reference_data(
-    context,
+    context: AssetExecutionContext,
     raw_defillama_pools: ExtractBatch,
 ) -> MaterializeResult:
     """Обновить справочные сущности, полученные из последнего extractor-run."""
@@ -73,7 +71,7 @@ def stg_defillama_reference_data(
 
 @asset(group_name="stg", compute_kind="python", deps=[stg_defillama_reference_data])
 def stg_defillama_yield_snapshots(
-    context,
+    context: AssetExecutionContext,
     raw_defillama_pools: ExtractBatch,
 ) -> MaterializeResult:
     """Обновить каноническую факт-таблицу снимков доходности."""
@@ -94,7 +92,9 @@ def stg_defillama_yield_snapshots(
 
 
 @asset(group_name="int", compute_kind="python", deps=[stg_defillama_yield_snapshots])
-def int_defillama_yield_snapshots_enriched(context) -> MaterializeResult:
+def int_defillama_yield_snapshots_enriched(
+    context: AssetExecutionContext,
+) -> MaterializeResult:
     """Обогатить snapshot'ы rolling-метриками и quality/risk атрибутами."""
 
     repository = _get_repository()
@@ -118,7 +118,7 @@ def int_defillama_yield_snapshots_enriched(context) -> MaterializeResult:
 
 
 @asset(group_name="mart", compute_kind="sql", deps=[int_defillama_yield_snapshots_enriched])
-def mart_pool_latest(context) -> MaterializeResult:
+def mart_pool_latest(context: AssetExecutionContext) -> MaterializeResult:
     """Пересобрать витрину текущего состояния пулов для обзорных BI-дашбордов."""
 
     row_count = _get_repository().rebuild_pool_latest()
@@ -127,7 +127,7 @@ def mart_pool_latest(context) -> MaterializeResult:
 
 
 @asset(group_name="mart", compute_kind="sql", deps=[int_defillama_yield_snapshots_enriched])
-def mart_pool_yield_daily(context) -> MaterializeResult:
+def mart_pool_yield_daily(context: AssetExecutionContext) -> MaterializeResult:
     """Пересобрать дневную витрину доходности для стабильной BI-аналитики."""
 
     row_count = _get_repository().rebuild_pool_yield_daily()
@@ -136,7 +136,7 @@ def mart_pool_yield_daily(context) -> MaterializeResult:
 
 
 @asset(group_name="mart", compute_kind="python", deps=[int_defillama_yield_snapshots_enriched])
-def mart_pool_health_signals(context) -> MaterializeResult:
+def mart_pool_health_signals(context: AssetExecutionContext) -> MaterializeResult:
     """Построить операционную витрину текущих сигналов качества и риска по пулам."""
 
     repository = _get_repository()
@@ -156,7 +156,7 @@ def mart_pool_health_signals(context) -> MaterializeResult:
 
 
 @asset(group_name="mart", compute_kind="python", deps=[int_defillama_yield_snapshots_enriched])
-def mart_pool_opportunities_latest(context) -> MaterializeResult:
+def mart_pool_opportunities_latest(context: AssetExecutionContext) -> MaterializeResult:
     """Построить ranking-витрину пулов для выбора интересных возможностей."""
 
     repository = _get_repository()
@@ -179,7 +179,7 @@ def mart_pool_opportunities_latest(context) -> MaterializeResult:
 
 
 @asset(group_name="mart", compute_kind="sql", deps=[int_defillama_yield_snapshots_enriched])
-def mart_protocol_yield_daily(context) -> MaterializeResult:
+def mart_protocol_yield_daily(context: AssetExecutionContext) -> MaterializeResult:
     """Пересобрать дневную витрину сравнения по протоколам и сетям."""
 
     row_count = _get_repository().rebuild_protocol_yield_daily()
@@ -189,13 +189,13 @@ def mart_protocol_yield_daily(context) -> MaterializeResult:
 
 @asset(group_name="mart", compute_kind="sql", deps=[stg_defillama_yield_snapshots])
 def mart_data_freshness(
-    context,
+    context: AssetExecutionContext,
     raw_defillama_pools: ExtractBatch,
 ) -> MaterializeResult:
     """Обновить витрину свежести данных для эксплуатационного мониторинга."""
 
     status = "ok" if raw_defillama_pools.records else "warning_empty"
-    details = {
+    details: dict[str, object] = {
         "run_id": raw_defillama_pools.run_id,
         "endpoint_name": raw_defillama_pools.endpoint_name,
     }

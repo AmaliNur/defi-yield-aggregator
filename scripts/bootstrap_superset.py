@@ -8,6 +8,7 @@ Environment variables (with defaults):
     SUPERSET_ADMIN_USERNAME   admin
     SUPERSET_ADMIN_PASSWORD   admin
     SUPERSET_DB_URI           postgresql+psycopg2://superset:superset@postgres:5432/superset
+    SUPERSET_ANALYTICS_DB_URI postgresql+psycopg2://superset_read:superset_read@postgres:5432/analytics
 """
 
 from __future__ import annotations
@@ -29,7 +30,10 @@ USERNAME = os.getenv("SUPERSET_ADMIN_USERNAME", "admin")
 PASSWORD = os.getenv("SUPERSET_ADMIN_PASSWORD", "admin")
 
 DATABASE_NAME = "DeFi Analytics"
-ANALYTICS_URI = "postgresql+psycopg2://analytics:analytics@postgres:5432/analytics"
+ANALYTICS_URI = os.getenv(
+    "SUPERSET_ANALYTICS_DB_URI",
+    "postgresql+psycopg2://superset_read:superset_read@postgres:5432/analytics",
+)
 DASHBOARD_TITLE = "DeFi Yield Aggregator"
 SUPERSET_DB_URI = os.getenv(
     "SUPERSET_DB_URI",

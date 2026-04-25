@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from math import log10
 from statistics import fmean, pstdev
@@ -358,7 +358,9 @@ def calculate_opportunity_score(row: EnrichedYieldSnapshotRecord) -> float:
     """Рассчитать интерпретируемый score привлекательности пула."""
 
     apy_total = max(row.apy_total or 0.0, 0.0)
-    apy_component = min(apy_total, 30.0) / 30.0 * 35.0
+    # APY выше 15% на устойчивой основе уже выдающийся результат для DeFi-пула,
+    # поэтому насыщаем компонент APY на этом пороге.
+    apy_component = min(apy_total, 15.0) / 15.0 * 35.0
 
     quality_component = row.quality_score / 100.0 * 30.0
 
@@ -372,7 +374,11 @@ def calculate_opportunity_score(row: EnrichedYieldSnapshotRecord) -> float:
     stability_component = max(0.0, 10.0 - min(volatility, 20.0) / 2.0)
 
     stablecoin_bonus = 5.0 if row.stablecoin else 0.0
-    trend_penalty = 5.0 if (row.apy_delta_prev is not None and abs(row.apy_delta_prev) > 15.0) else 0.0
+    trend_penalty = (
+        5.0
+        if (row.apy_delta_prev is not None and abs(row.apy_delta_prev) > 15.0)
+        else 0.0
+    )
     risk_penalty = {"low": 0.0, "medium": 8.0, "high": 18.0}[row.risk_level]
 
     score = (
@@ -399,14 +405,14 @@ def classify_opportunity_bucket(score: float) -> str:
     return "watchlist"
 
 
-def _rounded_mean(values, *, digits: int = 6) -> float | None:
+def _rounded_mean(values: Iterable[float | None], *, digits: int = 6) -> float | None:
     numeric_values = [float(value) for value in values if value is not None]
     if not numeric_values:
         return None
     return round(fmean(numeric_values), digits)
 
 
-def _rounded_volatility(values, *, digits: int = 6) -> float | None:
+def _rounded_volatility(values: Iterable[float | None], *, digits: int = 6) -> float | None:
     numeric_values = [float(value) for value in values if value is not None]
     if len(numeric_values) < 2:
         return None

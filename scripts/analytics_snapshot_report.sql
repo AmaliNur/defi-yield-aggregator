@@ -4,6 +4,16 @@ FROM mart.pool_opportunities_latest
 GROUP BY opportunity_bucket
 ORDER BY bucket_count DESC, opportunity_bucket;
 
+SELECT 'source_freshness' AS report_section;
+SELECT
+    source_name,
+    status,
+    record_count,
+    lag_minutes,
+    details
+FROM mart.data_freshness
+ORDER BY source_name;
+
 SELECT 'top_opportunities' AS report_section;
 SELECT
     protocol_slug,

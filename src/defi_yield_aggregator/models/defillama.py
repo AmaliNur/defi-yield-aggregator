@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -37,7 +37,7 @@ class DefiLlamaPoolRecord(BaseModel):
 
     @field_validator("reward_tokens", "underlying_tokens", mode="before")
     @classmethod
-    def normalize_optional_token_lists(cls, value):
+    def normalize_optional_token_lists(cls, value: object) -> object:
         """Нормализовать null-значения списков токенов из внешнего API.
 
         DeFiLlama иногда возвращает rewardTokens/underlyingTokens = null.
@@ -99,14 +99,14 @@ class ExtractBatch(BaseModel):
     raw_payload: dict[str, Any]
 
     @classmethod
-    def empty(cls) -> "ExtractBatch":
+    def empty(cls) -> ExtractBatch:
         """Создать пустой пакет для защитных fallback-сценариев."""
 
         return cls(
             run_id="manual-empty",
             source_name="defillama",
             endpoint_name="pools",
-            extracted_at=datetime.now(timezone.utc),
+            extracted_at=datetime.now(UTC),
             records=[],
             raw_payload={"status": "empty", "data": []},
         )

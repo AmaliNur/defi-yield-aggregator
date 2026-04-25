@@ -20,6 +20,9 @@ CREATE TABLE IF NOT EXISTS raw.defillama_pool_payloads (
 CREATE INDEX IF NOT EXISTS idx_defillama_pool_payloads_extracted_at
     ON raw.defillama_pool_payloads (extracted_at DESC);
 
+CREATE UNIQUE INDEX IF NOT EXISTS idx_defillama_pool_payloads_source_endpoint_hash
+    ON raw.defillama_pool_payloads (source_name, endpoint_name, payload_hash);
+
 CREATE TABLE IF NOT EXISTS stg.protocols (
     protocol_slug TEXT PRIMARY KEY,
     protocol_name TEXT NOT NULL,

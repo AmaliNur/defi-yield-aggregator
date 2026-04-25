@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Engine
@@ -24,6 +24,7 @@ from defi_yield_aggregator.models.defillama import (
     YieldSnapshotEnrichmentInput,
     YieldSnapshotRecord,
 )
+from defi_yield_aggregator.models.sources import SourceContextRecord
 
 
 class AnalyticsRepository:
@@ -45,13 +46,20 @@ class AnalyticsRepository:
                 extracted_at,
                 payload_hash,
                 payload_json
-            ) VALUES (
+            )
+            SELECT
                 :run_id,
                 :source_name,
                 :endpoint_name,
                 :extracted_at,
                 :payload_hash,
                 CAST(:payload_json AS JSONB)
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM raw.defillama_pool_payloads
+                WHERE source_name = :source_name
+                  AND endpoint_name = :endpoint_name
+                  AND payload_hash = :payload_hash
             )
             """
         )
@@ -68,6 +76,20 @@ class AnalyticsRepository:
                     "payload_json": json.dumps(batch.raw_payload),
                 },
             )
+
+    def upsert_source_context(self, record: SourceContextRecord) -> None:
+        """Сохранить состояние дополнительного источника в общую freshness-витрину."""
+
+        self.upsert_data_freshness(
+            source_name=record.source_name,
+            extracted_at=record.extracted_at,
+            record_count=record.record_count,
+            status=record.status,
+            details={
+                "endpoint_name": record.endpoint_name,
+                **record.details,
+            },
+        )
 
     def upsert_protocols(self, protocols: Iterable[ProtocolRecord]) -> int:
         rows = self._dedupe_rows(
@@ -590,7 +612,8 @@ class AnalyticsRepository:
                 ie.protocol_slug,
                 ie.chain_slug,
                 COUNT(DISTINCT ie.pool_id) AS pool_count,
-                COUNT(DISTINCT ie.pool_id) FILTER (WHERE ie.stablecoin IS TRUE) AS stablecoin_pool_count,
+                COUNT(DISTINCT ie.pool_id)
+                    FILTER (WHERE ie.stablecoin IS TRUE) AS stablecoin_pool_count,
                 AVG(ie.tvl_usd) AS avg_tvl_usd,
                 AVG(ie.apy_total) AS avg_apy_total,
                 AVG(LEAST(COALESCE(ie.apy_total, 0), 100.0)) AS avg_apy_total_capped,
@@ -598,8 +621,10 @@ class AnalyticsRepository:
                 MAX(ie.apy_total) AS max_apy_total,
                 MIN(ie.apy_total) AS min_apy_total,
                 AVG(ie.quality_score) AS avg_quality_score,
-                COUNT(DISTINCT ie.pool_id) FILTER (WHERE ie.risk_level = 'high') AS high_risk_pool_count,
-                COUNT(DISTINCT ie.pool_id) FILTER (WHERE ie.risk_level = 'low') AS low_risk_pool_count,
+                COUNT(DISTINCT ie.pool_id)
+                    FILTER (WHERE ie.risk_level = 'high') AS high_risk_pool_count,
+                COUNT(DISTINCT ie.pool_id)
+                    FILTER (WHERE ie.risk_level = 'low') AS low_risk_pool_count,
                 MAX(ie.snapshot_ts) AS last_snapshot_ts
             FROM int.yield_snapshots_enriched AS ie
             GROUP BY 1, 2, 3
@@ -669,7 +694,7 @@ class AnalyticsRepository:
     ) -> None:
         """Обновить витрину свежести данных для эксплуатационного контроля."""
 
-        current_time = datetime.now(timezone.utc)
+        current_time = datetime.now(UTC)
         lag_minutes = int((current_time - extracted_at).total_seconds() // 60)
         statement = text(
             """

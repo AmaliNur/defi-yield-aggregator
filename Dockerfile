@@ -9,10 +9,11 @@ WORKDIR /app
 
 COPY pyproject.toml README.md ./
 COPY src ./src
+COPY tests ./tests
 COPY conf ./conf
 
 RUN pip install --upgrade pip setuptools wheel \
-    && pip install .
+    && pip install ".[dev]"
 
 RUN mkdir -p /opt/dagster/dagster_home /opt/dagster/logs \
     && cp /app/conf/dagster/dagster.yaml /opt/dagster/dagster_home/dagster.yaml

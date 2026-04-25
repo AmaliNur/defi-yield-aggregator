@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from defi_yield_aggregator.models.defillama import (
     EnrichedYieldSnapshotRecord,
@@ -13,7 +13,7 @@ from defi_yield_aggregator.transforms.defillama import (
 
 
 def test_enriched_snapshot_marks_extreme_apy_as_high_risk() -> None:
-    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base_time = datetime(2026, 1, 1, tzinfo=UTC)
     rows = [
         YieldSnapshotEnrichmentInput(
             snapshot_ts=base_time,
@@ -62,7 +62,7 @@ def test_enriched_snapshot_marks_extreme_apy_as_high_risk() -> None:
 
 
 def test_enriched_snapshot_captures_low_liquidity_and_volatility() -> None:
-    base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base_time = datetime(2026, 1, 1, tzinfo=UTC)
     rows = [
         YieldSnapshotEnrichmentInput(
             snapshot_ts=base_time,
@@ -129,7 +129,7 @@ def test_enriched_snapshot_captures_low_liquidity_and_volatility() -> None:
 def test_pool_health_signal_classifies_latest_pool_state() -> None:
     rows = [
         EnrichedYieldSnapshotRecord(
-            snapshot_ts=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            snapshot_ts=datetime(2026, 1, 1, tzinfo=UTC),
             pool_id="pool-stable",
             protocol_slug="aave",
             chain_slug="ethereum",
@@ -142,7 +142,7 @@ def test_pool_health_signal_classifies_latest_pool_state() -> None:
             apy_reward=1.0,
             apy_total=8.0,
             source_name="defillama",
-            extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
             source_quality_status="ok",
             quality_status="ok",
             quality_score=96,
@@ -156,7 +156,7 @@ def test_pool_health_signal_classifies_latest_pool_state() -> None:
             risk_level="low",
         ),
         EnrichedYieldSnapshotRecord(
-            snapshot_ts=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            snapshot_ts=datetime(2026, 1, 1, tzinfo=UTC),
             pool_id="pool-review",
             protocol_slug="new-protocol",
             chain_slug="base",
@@ -169,7 +169,7 @@ def test_pool_health_signal_classifies_latest_pool_state() -> None:
             apy_reward=15.0,
             apy_total=195.0,
             source_name="defillama",
-            extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+            extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
             source_quality_status="ok",
             quality_status="warning_extreme_apy",
             quality_score=45,
@@ -193,7 +193,7 @@ def test_pool_health_signal_classifies_latest_pool_state() -> None:
 
 def test_opportunity_score_rewards_quality_liquidity_and_stability() -> None:
     row = EnrichedYieldSnapshotRecord(
-        snapshot_ts=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        snapshot_ts=datetime(2026, 1, 1, tzinfo=UTC),
         pool_id="pool-core",
         protocol_slug="aave",
         chain_slug="ethereum",
@@ -206,7 +206,7 @@ def test_opportunity_score_rewards_quality_liquidity_and_stability() -> None:
         apy_reward=1.0,
         apy_total=10.0,
         source_name="defillama",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         source_quality_status="ok",
         quality_status="ok",
         quality_score=97,
@@ -229,7 +229,7 @@ def test_opportunity_score_rewards_quality_liquidity_and_stability() -> None:
 
 def test_opportunity_score_penalizes_risky_and_unstable_pool() -> None:
     row = EnrichedYieldSnapshotRecord(
-        snapshot_ts=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        snapshot_ts=datetime(2026, 1, 1, tzinfo=UTC),
         pool_id="pool-watch",
         protocol_slug="farm-x",
         chain_slug="base",
@@ -242,7 +242,7 @@ def test_opportunity_score_penalizes_risky_and_unstable_pool() -> None:
         apy_reward=20.0,
         apy_total=115.0,
         source_name="defillama",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         source_quality_status="ok",
         quality_status="warning_extreme_apy",
         quality_score=42,

@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
+from defi_yield_aggregator.models.defillama import DefiLlamaPoolRecord, ExtractBatch
 from defi_yield_aggregator.transforms.defillama import (
     build_pool_records,
     build_yield_snapshot_records,
 )
-from defi_yield_aggregator.models.defillama import DefiLlamaPoolRecord, ExtractBatch
 from defi_yield_aggregator.utils.ids import make_canonical_pool_id
 from defi_yield_aggregator.utils.strings import slugify
 
@@ -59,7 +59,7 @@ def test_pool_builder_deduplicates_same_source_pool_within_batch() -> None:
         run_id="test-run",
         source_name="defillama",
         endpoint_name="pools",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         raw_payload={"status": "ok", "data": []},
         records=[
             DefiLlamaPoolRecord.model_validate(
@@ -94,7 +94,7 @@ def test_snapshot_builder_prefers_reported_total_apy() -> None:
         run_id="test-run",
         source_name="defillama",
         endpoint_name="pools",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         raw_payload={"status": "ok", "data": []},
         records=[
             DefiLlamaPoolRecord.model_validate(
@@ -123,7 +123,7 @@ def test_snapshot_builder_derives_total_apy_when_missing() -> None:
         run_id="test-run",
         source_name="defillama",
         endpoint_name="pools",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         raw_payload={"status": "ok", "data": []},
         records=[
             DefiLlamaPoolRecord.model_validate(
@@ -149,7 +149,7 @@ def test_snapshot_builder_reuses_existing_pool_id_and_deduplicates() -> None:
         run_id="test-run",
         source_name="defillama",
         endpoint_name="pools",
-        extracted_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        extracted_at=datetime(2026, 1, 1, tzinfo=UTC),
         raw_payload={"status": "ok", "data": []},
         records=[
             DefiLlamaPoolRecord.model_validate(

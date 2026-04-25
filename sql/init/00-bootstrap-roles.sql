@@ -11,5 +11,9 @@ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'superset') THEN
         CREATE ROLE superset LOGIN PASSWORD 'superset';
     END IF;
+
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'superset_read') THEN
+        CREATE ROLE superset_read LOGIN PASSWORD 'superset_read';
+    END IF;
 END
 $$;

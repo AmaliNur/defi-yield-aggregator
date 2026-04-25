@@ -10,11 +10,17 @@ from defi_yield_aggregator.assets.defillama_assets import (
     mart_pool_health_signals,
     mart_pool_latest,
     mart_pool_opportunities_latest,
-    mart_protocol_yield_daily,
     mart_pool_yield_daily,
+    mart_protocol_yield_daily,
     raw_defillama_pools,
     stg_defillama_reference_data,
     stg_defillama_yield_snapshots,
+)
+from defi_yield_aggregator.assets.source_assets import (
+    mart_ethereum_rpc_data_freshness,
+    mart_thegraph_data_freshness,
+    raw_ethereum_rpc_head,
+    raw_thegraph_subgraph_meta,
 )
 
 all_assets = [
@@ -28,6 +34,10 @@ all_assets = [
     mart_pool_health_signals,
     mart_pool_opportunities_latest,
     mart_data_freshness,
+    raw_thegraph_subgraph_meta,
+    raw_ethereum_rpc_head,
+    mart_thegraph_data_freshness,
+    mart_ethereum_rpc_data_freshness,
 ]
 
 hourly_sync_job = define_asset_job(

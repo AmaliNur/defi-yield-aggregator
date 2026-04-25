@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -32,7 +32,7 @@ class DefiLlamaClient:
         payload = response.json()
 
         records = [DefiLlamaPoolRecord.model_validate(item) for item in payload.get("data", [])]
-        extracted_at = datetime.now(timezone.utc)
+        extracted_at = datetime.now(UTC)
         run_id = f"defillama-{uuid4()}"
 
         return ExtractBatch(
