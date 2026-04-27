@@ -1,0 +1,363 @@
+# Техническая Документация DeFi Yield Aggregator
+
+## 1. Назначение Проекта
+
+DeFi Yield Aggregator - учебно-практическая ETL и BI-система для анализа доходности DeFi-пулов. Проект демонстрирует полный путь данных: получение из внешних API, нормализацию, обогащение, хранение в аналитической БД и визуализацию в Apache Superset.
+
+Цель проекта - обеспечить воспроизводимый data pipeline, который можно поднять локально и проверить end-to-end: от внешнего источника до готового дашборда.
+
+## 2. Основные Возможности
+
+| Возможность | Реализация |
+| --- | --- |
+| Оркестрация | Dagster assets, job `hourly_defillama_sync`, schedule `0 * * * *` |
+| Хранилище | PostgreSQL, база `analytics`, слои `raw`, `stg`, `int`, `mart` |
+| Основной источник | DeFiLlama Yields API |
+| Дополнительные источники | The Graph gateway или прямой GraphQL URL, Ethereum JSON-RPC |
+| BI | Apache Superset, 1 dashboard, 13 charts, 5 вкладок |
+| Проверки | Pytest, Ruff, MyPy, SQL smoke-checks через `make verify-demo` |
+| Доступ BI к данным | Роль `superset_read` с read-only правами |
+
+## 3. Контекстная Архитектура
+
+![Контекстная архитектура проекта](image.png)
+
+Проект использует Docker Compose. Все ключевые сервисы поднимаются локально:
+
+| Сервис | Назначение | Порт |
+| --- | --- | --- |
+| `postgres` | PostgreSQL для аналитики, Dagster storage и Superset metadata | `55432` |
+| `dagster-code` | gRPC code location с определениями assets | внутренний `4000` |
+| `dagster-webserver` | Dagster UI | `3000` |
+| `dagster-daemon` | schedule и daemon-процессы Dagster | внутренний |
+| `superset-init` | миграции Superset и создание admin-пользователя | внутренний |
+| `superset` | BI-интерфейс | `8088` |
+| `superset-bootstrap` | одноразовое создание datasets, charts и dashboard | profile `bootstrap` |
+
+## 4. Поток Данных
+
+![Поток данных по слоям хранилища](image-1.png)
+
+Пайплайн разделен на четыре слоя данных:
+
+| Слой | Роль |
+| --- | --- |
+| `raw` | Сохранение исходного payload-а и трассируемость загрузки |
+| `stg` | Нормализация справочников и фактов без сложной аналитики |
+| `int` | Обогащение snapshot-ов rolling-метриками, качеством и риском |
+| `mart` | Готовые витрины для BI и контрольных проверок |
+
+## 5. Источники Данных
+
+### 5.1 DeFiLlama
+
+DeFiLlama является основным источником. Клиент `DefiLlamaClient` обращается к `DEFILLAMA_BASE_URL` и `DEFILLAMA_POOLS_PATH`, получает список yield-пулов и преобразует ответ в `ExtractBatch`.
+
+Что сохраняется:
+
+| Данные | Куда Попадает |
+| --- | --- |
+| Исходный JSON payload | `raw.defillama_pool_payloads` |
+| Протоколы | `stg.protocols` |
+| Сети | `stg.chains` |
+| Пулы | `stg.pools` |
+| Доходность и TVL | `stg.yield_snapshots` |
+| Freshness-статус | `mart.data_freshness` |
+
+Raw payload сохраняется с `payload_hash`. Для пары `source_name`, `endpoint_name`, `payload_hash` создан уникальный индекс, поэтому повторная загрузка того же payload-а не создает дубликаты.
+
+### 5.2 The Graph
+
+The Graph подключен как дополнительный источник контекста. Он не заменяет DeFiLlama и не является обязательным для успешного ETL. Его задача - выполнять обращение к GraphQL subgraph-ам и фиксировать состояние внешнего источника.
+
+Поддерживаются два режима:
+
+| Режим | Настройки |
+| --- | --- |
+| Прямой GraphQL endpoint | `THEGRAPH_GRAPHQL_URL` |
+| Gateway endpoint | `THEGRAPH_GATEWAY_URL`, `THEGRAPH_API_KEY`, `THEGRAPH_SUBGRAPH_ID` |
+
+По умолчанию в `.env.example` указан subgraph ID Uniswap V3 mainnet. Запрос берет `_meta` и базовые factory-метрики. Если ключ отсутствует, неверен или endpoint недоступен, пайплайн не падает. Вместо этого строка `thegraph` в `mart.data_freshness` получает статус `warning_not_configured` или `warning_error`.
+
+Важно: для gateway-запросов нужен Subgraph Studio API key. Token API или server-prefixed ключи относятся к другому типу credentials и будут отражены как предупреждение.
+
+### 5.3 Ethereum JSON-RPC
+
+RPC-клиент выполняет минимальный on-chain запрос `eth_blockNumber` к `RPC_ETHEREUM_URL`. Результат сохраняется в `mart.data_freshness` как источник `ethereum_rpc`.
+
+Это lightweight-проверка, а не полноценный on-chain enrichment. Она подтверждает работоспособность RPC-интеграции и не ломает основной ETL при ошибках внешнего endpoint-а.
+
+## 6. Модель Данных
+
+### 6.1 Raw Layer
+
+| Таблица | Назначение |
+| --- | --- |
+| `raw.defillama_pool_payloads` | Хранит исходные ответы DeFiLlama, `run_id`, `extracted_at`, `payload_hash` и полный JSON |
+
+Raw слой нужен для воспроизводимости: можно доказать, из какого payload-а были построены downstream-таблицы.
+
+### 6.2 Staging Layer
+
+| Таблица | Ключ | Назначение |
+| --- | --- | --- |
+| `stg.protocols` | `protocol_slug` | Справочник протоколов |
+| `stg.chains` | `chain_slug` | Справочник сетей |
+| `stg.pools` | `pool_id`, unique `source_name + source_pool_id` | Канонический справочник пулов |
+| `stg.yield_snapshots` | `snapshot_ts + pool_id` | Факты TVL и APY на момент загрузки |
+
+`pool_id` формируется детерминированно и переиспользуется при последующих загрузках. Это снижает риск появления дублей при небольших изменениях описательных полей во внешнем API.
+
+### 6.3 Intermediate Layer
+
+| Таблица | Назначение |
+| --- | --- |
+| `int.yield_snapshots_enriched` | Snapshot-ы с rolling-метриками, quality score, risk level и техническими атрибутами |
+
+Enrichment добавляет:
+
+| Поле | Смысл |
+| --- | --- |
+| `apy_delta_prev` | Изменение APY относительно предыдущего snapshot-а пула |
+| `tvl_delta_prev` | Изменение TVL относительно предыдущего snapshot-а пула |
+| `apy_avg_24h` | Средняя APY за последние 24 часа |
+| `apy_avg_7d` | Средняя APY за 7 дней |
+| `tvl_avg_7d` | Средний TVL за 7 дней |
+| `apy_volatility_7d` | Волатильность APY за 7 дней |
+| `quality_status` | Текстовый статус качества данных |
+| `quality_score` | Числовая оценка качества от 0 до 100 |
+| `risk_level` | `low`, `medium` или `high` |
+
+### 6.4 Mart Layer
+
+| Витрина | Использование |
+| --- | --- |
+| `mart.pool_latest` | Текущее состояние каждого пула |
+| `mart.pool_yield_daily` | Дневная агрегация по пулам |
+| `mart.protocol_yield_daily` | Сравнение протоколов и сетей |
+| `mart.pool_health_signals` | Операционные сигналы качества и риска |
+| `mart.pool_opportunities_latest` | Рейтинг пулов по opportunity score |
+| `mart.data_freshness` | Состояние источников данных и lag загрузки |
+
+Эти таблицы являются основным контрактом для Superset.
+
+## 7. Quality, Risk и Opportunity Logic
+
+Качество snapshot-а считается rule-based логикой в `transforms/defillama.py`.
+
+Основные правила:
+
+| Условие | Эффект |
+| --- | --- |
+| TVL отсутствует или меньше/равен 0 | Сильное снижение score, статус `critical_invalid_tvl` |
+| TVL меньше `10 000` USD | Предупреждение `warning_low_liquidity` |
+| APY отсутствует | Предупреждение `warning_missing_apy` |
+| Абсолютная APY выше `100` | Предупреждение `warning_extreme_apy` |
+| Скачок APY выше `15` пунктов | Предупреждение `warning_apy_jump` |
+| Волатильность APY выше `10` | Предупреждение `warning_high_volatility` |
+
+Health-сигналы строятся по последнему состоянию пула:
+
+| Signal | Значение |
+| --- | --- |
+| `needs_review` | Критичное качество или низкий score |
+| `missing_yield` | Нет APY |
+| `illiquid` | Низкая ликвидность |
+| `high_yield` | Высокая APY при хорошем качестве и приемлемой волатильности |
+| `volatile` | Высокая волатильность |
+| `stable` | Нормальное состояние |
+
+Opportunity score считается как сумма компонентов APY, качества, ликвидности, стабильности и stablecoin-бонуса с вычитанием штрафов за резкий тренд и риск. Итоговый score ограничен диапазоном от 0 до 100 и раскладывается на bucket-ы `core`, `promising`, `speculative`, `watchlist`.
+
+## 8. Dagster Оркестрация
+
+Все assets объявлены в `src/defi_yield_aggregator/definitions.py`.
+
+| Asset | Группа | Назначение |
+| --- | --- | --- |
+| `raw_defillama_pools` | `raw` | Получение DeFiLlama payload-а |
+| `stg_defillama_reference_data` | `stg` | Обновление протоколов, сетей и пулов |
+| `stg_defillama_yield_snapshots` | `stg` | Запись snapshot-ов доходности |
+| `int_defillama_yield_snapshots_enriched` | `int` | Обогащение snapshot-ов |
+| `mart_pool_latest` | `mart` | Последнее состояние пулов |
+| `mart_pool_yield_daily` | `mart` | Дневная витрина по пулам |
+| `mart_protocol_yield_daily` | `mart` | Дневная витрина по протоколам |
+| `mart_pool_health_signals` | `mart` | Сигналы качества и риска |
+| `mart_pool_opportunities_latest` | `mart` | Рейтинг возможностей |
+| `mart_data_freshness` | `mart` | Freshness для DeFiLlama |
+| `raw_thegraph_subgraph_meta` | `raw` | The Graph health-check |
+| `raw_ethereum_rpc_head` | `raw` | RPC health-check |
+| `mart_thegraph_data_freshness` | `mart` | Freshness для The Graph |
+| `mart_ethereum_rpc_data_freshness` | `mart` | Freshness для Ethereum RPC |
+
+Job `hourly_defillama_sync` выбирает все assets. Schedule запускает job каждый час по UTC.
+
+## 9. Superset
+
+Superset bootstrap находится в `scripts/bootstrap_superset.py` и выполняет следующие действия:
+
+1. Ждет доступности Superset health endpoint.
+2. Логинится под admin-пользователем.
+3. Удаляет ранее созданный dashboard и charts этого проекта.
+4. Создает подключение к аналитической БД `DeFi Analytics`.
+5. Создает datasets для mart-витрин.
+6. Создает 13 charts.
+7. Создает dashboard `DeFi Yield Aggregator`.
+8. Привязывает charts к dashboard через таблицу `dashboard_slices`.
+
+Superset подключается к `analytics` через `SUPERSET_ANALYTICS_DB_URI`, по умолчанию через роль `superset_read`. Эта роль получает только `SELECT` на схемы `stg`, `int` и `mart`.
+
+## 10. Конфигурация
+
+Основные переменные окружения находятся в `.env.example`.
+
+| Переменная | Назначение |
+| --- | --- |
+| `ANALYTICS_DB_URL` | SQLAlchemy DSN для записи в базу `analytics` |
+| `DAGSTER_POSTGRES_URL` | PostgreSQL storage для Dagster |
+| `DEFILLAMA_BASE_URL` | Base URL DeFiLlama |
+| `DEFILLAMA_POOLS_PATH` | Endpoint списка yield-пулов |
+| `HTTP_TIMEOUT_SECONDS` | Таймаут HTTP-запросов |
+| `HTTP_MAX_RETRIES` | Количество повторов DeFiLlama-запроса |
+| `SNAPSHOT_FRESHNESS_THRESHOLD_MINUTES` | Порог свежести snapshot-а |
+| `THEGRAPH_GRAPHQL_URL` | Прямой GraphQL endpoint, если не используется gateway |
+| `THEGRAPH_GATEWAY_URL` | Gateway base URL The Graph |
+| `THEGRAPH_API_KEY` | API key The Graph для gateway-запросов |
+| `THEGRAPH_SUBGRAPH_ID` | ID subgraph-а |
+| `THEGRAPH_HEALTH_QUERY` | GraphQL-запрос для health-check |
+| `RPC_ETHEREUM_URL` | Ethereum JSON-RPC endpoint |
+| `RPC_CHAIN_NAME` | Имя сети для диагностических details |
+| `SUPERSET_DB_URI` | Metadata DB Superset |
+| `SUPERSET_ANALYTICS_DB_URI` | Read-only подключение Superset к analytics |
+
+Секреты и реальные ключи должны храниться только в `.env`. Файл `.env` игнорируется git-ом.
+
+## 11. Запуск и Эксплуатация
+
+### Первый запуск
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build -d
+make run-etl
+make bootstrap-superset
+make verify-demo
+```
+
+### Повторный запуск после сохраненных volumes
+
+Если схема была обновлена, а volume PostgreSQL уже существовал, примените DDL вручную:
+
+```powershell
+make apply-schema
+make run-etl
+make bootstrap-superset
+make verify-demo
+```
+
+### Включение расписания
+
+```powershell
+make start-schedule
+```
+
+После этого Dagster daemon будет запускать `hourly_defillama_sync` каждый час.
+
+### Проверка сервисов
+
+```powershell
+docker compose ps
+```
+
+Ожидается, что `postgres`, `dagster-code`, `dagster-webserver`, `dagster-daemon` и `superset` находятся в состоянии `running` или `healthy`.
+
+## 12. Demo Smoke-Checks
+
+`make verify-demo` проверяет:
+
+| Проверка | Ожидаемый результат |
+| --- | --- |
+| `docker compose ps` | Основные сервисы подняты |
+| `pytest` | Unit-тесты проходят внутри `dagster-code` |
+| `stg.pools` | Таблица не пустая |
+| `stg.yield_snapshots` | Таблица не пустая |
+| `int.yield_snapshots_enriched` | Таблица не пустая |
+| `mart.pool_latest` | Таблица не пустая |
+| `mart.data_freshness` | Есть строки по источникам |
+| Superset metadata | 1 dashboard, 13 charts, 13 dashboard_slices |
+
+## 13. Идемпотентность и Обработка Ошибок
+
+Проект рассчитан на повторные запуски:
+
+| Участок | Механизм |
+| --- | --- |
+| Raw payload | Уникальность по `source_name`, `endpoint_name`, `payload_hash` |
+| Staging справочники | `INSERT ... ON CONFLICT DO UPDATE` |
+| Staging snapshot-ы | Upsert по `snapshot_ts`, `pool_id` |
+| Intermediate и mart | Полная пересборка через `TRUNCATE` и insert из актуального слоя |
+| Superset bootstrap | Удаление старых charts/dashboard проекта и создание свежих |
+| The Graph/RPC ошибки | Запись warning-статуса вместо падения всего job |
+
+Такой подход удобен для ВКР и демо: можно несколько раз запускать один и тот же flow, не получая хаотичных дублей.
+
+## 14. Тестирование
+
+Локальные проверки описаны в `pyproject.toml` и покрывают критичные чистые функции.
+
+```powershell
+docker compose exec -T dagster-code python -m pytest
+docker compose exec -T dagster-code python -m ruff check src tests
+docker compose exec -T dagster-code python -m mypy src
+```
+
+Тесты покрывают:
+
+| Файл | Что Проверяет |
+| --- | --- |
+| `tests/test_normalization.py` | Нормализацию DeFiLlama payload-а и канонические идентификаторы |
+| `tests/test_enrichment.py` | Quality, risk, health signals и opportunity score |
+| `tests/test_supplementary_sources.py` | The Graph/RPC clients, parsing и warning-сценарии |
+
+## 15. Ограничения Текущей Версии
+
+| Ограничение | Причина |
+| --- | --- |
+| Один основной источник доходностей | Приоритет текущей версии - стабильный end-to-end flow, а не максимальный охват API |
+| The Graph используется как context health-check | Не требует сложной доменной модели subgraph-а и не ломает основной ETL |
+| RPC делает только `eth_blockNumber` | Минимальный on-chain запрос снижает риск долгих и дорогих вызовов |
+| Нет production-grade monitoring | Роль мониторинга выполняют Dagster UI и `mart.data_freshness` |
+| Нет CI/CD | Текущая версия ориентирована на локальный запуск и ручную проверку |
+
+## 16. Возможные Расширения
+
+Проект уже подготовлен к расширению без полной переработки архитектуры:
+
+| Направление | Как Расширять |
+| --- | --- |
+| Новые источники | Добавить client, Pydantic model, Dagster asset и запись freshness |
+| On-chain enrichment | Добавить RPC calls или contract calls и отдельные stg/int таблицы |
+| История доходностей | Настроить регулярный schedule и накопление snapshot-ов во времени |
+| Alerting | Читать `mart.pool_health_signals` и `mart.data_freshness` |
+| CI/CD | Запускать pytest, Ruff и MyPy на push/pull request |
+| Более строгая безопасность | Вынести секреты в secret manager, заменить demo-пароли |
+
+## 17. Структура Репозитория
+
+| Путь | Описание |
+| --- | --- |
+| `Dockerfile` | Образ Dagster code location с dev-зависимостями |
+| `docker-compose.yml` | Локальный стенд PostgreSQL, Dagster и Superset |
+| `Makefile` | Команды запуска, ETL, bootstrap и smoke-check |
+| `.env.example` | Шаблон переменных окружения |
+| `conf/dagster` | Конфигурация Dagster home и workspace |
+| `conf/superset` | Конфигурация Superset |
+| `sql/init` | DDL для ролей, баз, схем, таблиц и grant-ов |
+| `scripts/bootstrap_superset.py` | Автоматизация BI-слоя |
+| `src/defi_yield_aggregator/clients` | HTTP, GraphQL и RPC клиенты |
+| `src/defi_yield_aggregator/models` | Pydantic-модели доменных записей |
+| `src/defi_yield_aggregator/transforms` | Чистые функции нормализации и enrichment |
+| `src/defi_yield_aggregator/repository` | SQL-запись и пересборка витрин |
+| `src/defi_yield_aggregator/assets` | Dagster assets |
+| `tests` | Unit-тесты |
+| `docs` | Документация проекта |
