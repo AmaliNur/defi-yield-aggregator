@@ -5,12 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "defi-yield-aggregator"
 version = "0.1.0"
-description = "DeFi yield aggregation platform built with Dagster, PostgreSQL, and Superset"
+description = "Учебно-практическая ETL/BI-платформа для анализа доходности DeFi-пулов"
 readme = "README.md"
 requires-python = ">=3.11"
-authors = [
-  { name = "OpenAI ChatGPT" }
-]
 dependencies = [
   "dagster>=1.8,<1.10",
   "dagster-webserver>=1.8,<1.10",

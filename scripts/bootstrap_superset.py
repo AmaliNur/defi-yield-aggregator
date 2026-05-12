@@ -1,9 +1,9 @@
-"""Bootstrap Apache Superset: database connection, datasets, charts, dashboard.
+"""Инициализация Apache Superset: подключение к БД, datasets, charts и dashboard.
 
-Usage:
+Запуск:
     python bootstrap_superset.py
 
-Environment variables (with defaults):
+Переменные окружения со значениями по умолчанию:
     SUPERSET_URL              http://superset:8088
     SUPERSET_ADMIN_USERNAME   admin
     SUPERSET_ADMIN_PASSWORD   admin
@@ -49,7 +49,7 @@ DATASETS = [
     ("Data Freshness", "mart", "data_freshness"),
 ]
 
-# Chart names used by this bootstrap (for cleanup)
+# Имена графиков, созданных bootstrap-скриптом; используются при очистке.
 CHART_NAMES = [
     "Total Pools Monitored",
     "Total TVL (USD)",
@@ -68,12 +68,12 @@ CHART_NAMES = [
 
 
 # ---------------------------------------------------------------------------
-# Client
+# Клиент
 # ---------------------------------------------------------------------------
 
 
 class SupersetClient:
-    """Thin wrapper around Superset REST API v1."""
+    """Тонкая обертка над Superset REST API v1."""
 
     def __init__(self, base_url: str, username: str, password: str) -> None:
         self.base_url = base_url
@@ -105,11 +105,11 @@ class SupersetClient:
     def _delete(self, path: str) -> requests.Response:
         return self.session.delete(f"{self.base_url}{path}")
 
-    # -- cleanup ------------------------------------------------------------
+    # -- очистка ------------------------------------------------------------
 
     def cleanup(self) -> None:
-        """Delete all charts and dashboards created by this bootstrap."""
-        # dashboards first (they reference charts)
+        """Удаляет все charts и dashboards, созданные bootstrap-скриптом."""
+        # Сначала удаляем dashboards, потому что они ссылаются на charts.
         for d in self._get("/api/v1/dashboard/", params={"page_size": 100}).json().get("result", []):
             if d.get("dashboard_title") == DASHBOARD_TITLE:
                 self._delete(f"/api/v1/dashboard/{d['id']}")
@@ -120,7 +120,7 @@ class SupersetClient:
                 self._delete(f"/api/v1/chart/{c['id']}")
                 log.info("Deleted chart id=%d '%s'", c["id"], c["slice_name"])
 
-    # -- database -----------------------------------------------------------
+    # -- база данных --------------------------------------------------------
 
     def ensure_database(self) -> int:
         resp = self._get("/api/v1/database/", params={"page_size": 100})
@@ -142,7 +142,7 @@ class SupersetClient:
         log.info("Created database '%s' (id=%d)", DATABASE_NAME, db_id)
         return db_id
 
-    # -- datasets -----------------------------------------------------------
+    # -- датасеты -----------------------------------------------------------
 
     def ensure_dataset(self, db_id: int, schema: str, table: str) -> int:
         resp = self._get("/api/v1/dataset/", params={"page_size": 200})
@@ -162,10 +162,10 @@ class SupersetClient:
         log.info("Created dataset '%s.%s' (id=%d)", schema, table, ds_id)
         return ds_id
 
-    # -- charts -------------------------------------------------------------
+    # -- графики ------------------------------------------------------------
 
     def create_chart(self, ds_id: int, name: str, viz_type: str, params: dict) -> int:
-        # Inject datasource reference into params -- required by Superset 4.x
+        # Superset 4.x требует ссылку на datasource внутри params.
         params["datasource"] = f"{ds_id}__table"
         params["viz_type"] = viz_type
 
@@ -181,7 +181,7 @@ class SupersetClient:
         log.info("Created chart '%s' (id=%d)", name, chart_id)
         return chart_id
 
-    # -- dashboard ----------------------------------------------------------
+    # -- дашборд ------------------------------------------------------------
 
     def create_dashboard(self, title: str, chart_ids: list[int]) -> int:
         position = {
@@ -245,12 +245,12 @@ class SupersetClient:
 
 
 # ---------------------------------------------------------------------------
-# Chart definitions
+# Описания графиков
 # ---------------------------------------------------------------------------
 
 
 def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
-    """Create all 13 charts. Returns list of chart IDs in tab order."""
+    """Создает все 13 charts и возвращает их id в порядке вкладок."""
     mk = client.create_chart
     pl = ds["pool_latest"]
     pyd = ds["pool_yield_daily"]
@@ -261,7 +261,7 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
 
     ids = []
 
-    # ── Tab 1: Yield Overview ─────────────────────────────────────────────
+    # ── Вкладка 1: обзор доходности ───────────────────────────────────────
 
     ids.append(mk(pl, "Total Pools Monitored", "big_number_total", {
         "metric": _sql("COUNT(pool_id)", "Total Pools"),
@@ -288,7 +288,7 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "groupby": [],
     }))
 
-    # ── Tab 2: Protocol Comparison ────────────────────────────────────────
+    # ── Вкладка 2: сравнение протоколов ───────────────────────────────────
 
     ids.append(mk(prd, "Protocol Comparison", "table", {
         "metrics": [
@@ -318,7 +318,7 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "donut": True,
     }))
 
-    # ── Tab 3: Risk & Quality ─────────────────────────────────────────────
+    # ── Вкладка 3: риск и качество ────────────────────────────────────────
 
     ids.append(mk(phs, "Health Signal Distribution", "pie", {
         "metric": _sql("COUNT(pool_id)", "Pools"),
@@ -338,7 +338,7 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "groupby": ["quality_score"],
     }))
 
-    # ── Tab 4: Opportunities ──────────────────────────────────────────────
+    # ── Вкладка 4: возможности ────────────────────────────────────────────
 
     ids.append(mk(po, "Top Opportunities", "table", {
         "metrics": [
@@ -361,7 +361,7 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "donut": True,
     }))
 
-    # ── Tab 5: System Health ──────────────────────────────────────────────
+    # ── Вкладка 5: состояние системы ──────────────────────────────────────
 
     ids.append(mk(df, "ETL Data Freshness", "table", {
         "all_columns": [
@@ -380,11 +380,11 @@ def _sql(expr: str, label: str) -> dict:
 
 
 def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
-    """Insert dashboard_slices records directly into Superset metadata DB.
+    """Напрямую добавляет dashboard_slices в metadata DB Superset.
 
-    The REST API creates position_json but does NOT populate the
-    dashboard_slices association table, so the dashboard UI cannot
-    find the charts.  This function fixes that.
+    REST API создает position_json, но не заполняет таблицу связей
+    dashboard_slices, поэтому dashboard UI не находит charts. Эта функция
+    исправляет связь между dashboard и графиками.
     """
     engine = create_engine(SUPERSET_DB_URI)
     with engine.begin() as conn:
@@ -404,7 +404,7 @@ def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Main
+# Точка входа
 # ---------------------------------------------------------------------------
 
 
@@ -428,24 +428,24 @@ def main() -> None:
     client = SupersetClient(SUPERSET_URL, USERNAME, PASSWORD)
     log.info("Authenticated to Superset")
 
-    # 0. Clean up any previous bootstrap artifacts
+    # 0. Очистить артефакты предыдущего bootstrap-запуска.
     client.cleanup()
 
-    # 1. Database connection
+    # 1. Подключение к базе данных.
     db_id = client.ensure_database()
 
-    # 2. Datasets
+    # 2. Датасеты.
     ds_ids: dict[str, int] = {}
     for _name, schema, table in DATASETS:
         ds_ids[table] = client.ensure_dataset(db_id, schema, table)
 
-    # 3. Charts (always freshly created after cleanup)
+    # 3. Графики, которые всегда создаются заново после очистки.
     chart_ids = create_all_charts(client, ds_ids)
 
-    # 4. Dashboard
+    # 4. Дашборд.
     dash_id = client.create_dashboard(DASHBOARD_TITLE, chart_ids)
 
-    # 5. Link charts to dashboard (REST API does not do this)
+    # 5. Связать charts с dashboard, потому что REST API этого не делает.
     link_slices_to_dashboard(dash_id, chart_ids)
 
     log.info("Bootstrap complete! Open %s to view the dashboard.", SUPERSET_URL)

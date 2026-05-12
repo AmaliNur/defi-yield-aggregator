@@ -1,12 +1,12 @@
-# Техническая Документация DeFi Yield Aggregator
+# Техническая документация DeFi Yield Aggregator
 
-## 1. Назначение Проекта
+## 1. Назначение проекта
 
 DeFi Yield Aggregator - учебно-практическая ETL и BI-система для анализа доходности DeFi-пулов. Проект демонстрирует полный путь данных: получение из внешних API, нормализацию, обогащение, хранение в аналитической БД и визуализацию в Apache Superset.
 
 Цель проекта - обеспечить воспроизводимый data pipeline, который можно поднять локально и проверить end-to-end: от внешнего источника до готового дашборда.
 
-## 2. Основные Возможности
+## 2. Основные возможности
 
 | Возможность | Реализация |
 | --- | --- |
@@ -18,7 +18,7 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 | Проверки | Pytest, Ruff, MyPy, SQL smoke-checks через `make verify-demo` |
 | Доступ BI к данным | Роль `superset_read` с read-only правами |
 
-## 3. Контекстная Архитектура
+## 3. Контекстная архитектура
 
 ![Контекстная архитектура проекта](image.png)
 
@@ -34,7 +34,7 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 | `superset` | BI-интерфейс | `8088` |
 | `superset-bootstrap` | одноразовое создание datasets, charts и dashboard | profile `bootstrap` |
 
-## 4. Поток Данных
+## 4. Поток данных
 
 ![Поток данных по слоям хранилища](image-1.png)
 
@@ -47,7 +47,7 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 | `int` | Обогащение snapshot-ов rolling-метриками, качеством и риском |
 | `mart` | Готовые витрины для BI и контрольных проверок |
 
-## 5. Источники Данных
+## 5. Источники данных
 
 ### 5.1 DeFiLlama
 
@@ -55,7 +55,7 @@ DeFiLlama является основным источником. Клиент `
 
 Что сохраняется:
 
-| Данные | Куда Попадает |
+| Данные | Куда попадает |
 | --- | --- |
 | Исходный JSON payload | `raw.defillama_pool_payloads` |
 | Протоколы | `stg.protocols` |
@@ -87,9 +87,9 @@ RPC-клиент выполняет минимальный on-chain запрос
 
 Это lightweight-проверка, а не полноценный on-chain enrichment. Она подтверждает работоспособность RPC-интеграции и не ломает основной ETL при ошибках внешнего endpoint-а.
 
-## 6. Модель Данных
+## 6. Модель данных
 
-### 6.1 Raw Layer
+### 6.1 Raw слой
 
 | Таблица | Назначение |
 | --- | --- |
@@ -97,7 +97,7 @@ RPC-клиент выполняет минимальный on-chain запрос
 
 Raw слой нужен для воспроизводимости: можно доказать, из какого payload-а были построены downstream-таблицы.
 
-### 6.2 Staging Layer
+### 6.2 Staging слой
 
 | Таблица | Ключ | Назначение |
 | --- | --- | --- |
@@ -108,7 +108,7 @@ Raw слой нужен для воспроизводимости: можно д
 
 `pool_id` формируется детерминированно и переиспользуется при последующих загрузках. Это снижает риск появления дублей при небольших изменениях описательных полей во внешнем API.
 
-### 6.3 Intermediate Layer
+### 6.3 Intermediate слой
 
 | Таблица | Назначение |
 | --- | --- |
@@ -128,7 +128,7 @@ Enrichment добавляет:
 | `quality_score` | Числовая оценка качества от 0 до 100 |
 | `risk_level` | `low`, `medium` или `high` |
 
-### 6.4 Mart Layer
+### 6.4 Mart слой
 
 | Витрина | Использование |
 | --- | --- |
@@ -141,7 +141,7 @@ Enrichment добавляет:
 
 Эти таблицы являются основным контрактом для Superset.
 
-## 7. Quality, Risk и Opportunity Logic
+## 7. Логика качества, риска и возможностей
 
 Качество snapshot-а считается rule-based логикой в `transforms/defillama.py`.
 
@@ -169,7 +169,7 @@ Health-сигналы строятся по последнему состоян�
 
 Opportunity score считается как сумма компонентов APY, качества, ликвидности, стабильности и stablecoin-бонуса с вычитанием штрафов за резкий тренд и риск. Итоговый score ограничен диапазоном от 0 до 100 и раскладывается на bucket-ы `core`, `promising`, `speculative`, `watchlist`.
 
-## 8. Dagster Оркестрация
+## 8. Оркестрация Dagster
 
 Все assets объявлены в `src/defi_yield_aggregator/definitions.py`.
 
@@ -232,7 +232,7 @@ Superset подключается к `analytics` через `SUPERSET_ANALYTICS_
 
 Секреты и реальные ключи должны храниться только в `.env`. Файл `.env` игнорируется git-ом.
 
-## 11. Запуск и Эксплуатация
+## 11. Запуск и эксплуатация
 
 ### Первый запуск
 
@@ -271,7 +271,7 @@ docker compose ps
 
 Ожидается, что `postgres`, `dagster-code`, `dagster-webserver`, `dagster-daemon` и `superset` находятся в состоянии `running` или `healthy`.
 
-## 12. Demo Smoke-Checks
+## 12. Demo smoke-checks
 
 `make verify-demo` проверяет:
 
@@ -286,7 +286,7 @@ docker compose ps
 | `mart.data_freshness` | Есть строки по источникам |
 | Superset metadata | 1 dashboard, 13 charts, 13 dashboard_slices |
 
-## 13. Идемпотентность и Обработка Ошибок
+## 13. Идемпотентность и обработка ошибок
 
 Проект рассчитан на повторные запуски:
 
@@ -319,7 +319,7 @@ docker compose exec -T dagster-code python -m mypy src
 | `tests/test_enrichment.py` | Quality, risk, health signals и opportunity score |
 | `tests/test_supplementary_sources.py` | The Graph/RPC clients, parsing и warning-сценарии |
 
-## 15. Ограничения Текущей Версии
+## 15. Ограничения текущей версии
 
 | Ограничение | Причина |
 | --- | --- |
@@ -329,7 +329,7 @@ docker compose exec -T dagster-code python -m mypy src
 | Нет production-grade monitoring | Роль мониторинга выполняют Dagster UI и `mart.data_freshness` |
 | Нет CI/CD | Текущая версия ориентирована на локальный запуск и ручную проверку |
 
-## 16. Возможные Расширения
+## 16. Возможные расширения
 
 Проект уже подготовлен к расширению без полной переработки архитектуры:
 
@@ -342,7 +342,7 @@ docker compose exec -T dagster-code python -m mypy src
 | CI/CD | Запускать pytest, Ruff и MyPy на push/pull request |
 | Более строгая безопасность | Вынести секреты в secret manager, заменить demo-пароли |
 
-## 17. Структура Репозитория
+## 17. Структура репозитория
 
 | Путь | Описание |
 | --- | --- |

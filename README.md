@@ -6,18 +6,18 @@
 
 ## Содержание
 
-- [Что Реализовано](#что-реализовано)
+- [Что реализовано](#что-реализовано)
 - [Архитектура](#архитектура)
-- [Быстрый Запуск](#быстрый-запуск)
+- [Быстрый запуск](#быстрый-запуск)
 - [Интерфейсы](#интерфейсы)
-- [Поток Данных](#поток-данных)
-- [Superset Dashboard](#superset-dashboard)
-- [Дополнительные Источники](#дополнительные-источники)
+- [Поток данных](#поток-данных)
+- [Superset dashboard](#superset-dashboard)
+- [Дополнительные источники](#дополнительные-источники)
 - [Проверки](#проверки)
-- [Структура Проекта](#структура-проекта)
+- [Структура проекта](#структура-проекта)
 - [Документация](#документация)
 
-## Что Реализовано
+## Что реализовано
 
 - Docker Compose стенд для PostgreSQL, Dagster и Apache Superset.
 - Сквозной ETL-пайплайн на Dagster assets.
@@ -37,7 +37,7 @@
 
 Основные сервисы:
 
-| Сервис | Назначение | URL / Port |
+| Сервис | Назначение | URL / порт |
 | --- | --- | --- |
 | PostgreSQL | Хранилище analytics, Dagster storage и Superset metadata | `localhost:55432` |
 | Dagster webserver | UI для запуска и мониторинга assets | `http://localhost:3000` |
@@ -45,7 +45,7 @@
 | Superset | BI-интерфейс и dashboard | `http://localhost:8088` |
 | Superset bootstrap | Одноразовое создание datasets, charts и dashboard | Docker profile `bootstrap` |
 
-## Быстрый Запуск
+## Быстрый запуск
 
 ### 1. Подготовить переменные окружения
 
@@ -119,7 +119,7 @@ make verify-demo
 
 При ручной проверке удобно сначала открыть Dagster, убедиться в успешном run, затем перейти в Superset dashboard.
 
-## Поток Данных
+## Поток данных
 
 ```text
 DeFiLlama API
@@ -152,7 +152,7 @@ The Graph / Ethereum RPC
 | `int` | Обогащенные snapshot-ы с quality/risk логикой |
 | `mart` | Готовые BI-витрины для Superset и demo-checks |
 
-## Superset Dashboard
+## Superset dashboard
 
 Dashboard называется `DeFi Yield Aggregator` и состоит из 5 вкладок:
 
@@ -170,7 +170,7 @@ Superset подключается к аналитическим витринам
 SUPERSET_ANALYTICS_DB_URI=postgresql+psycopg2://superset_read:superset_read@postgres:5432/analytics
 ```
 
-## Дополнительные Источники
+## Дополнительные источники
 
 DeFiLlama остается основным источником доходностей. The Graph и Ethereum RPC добавлены как безопасное расширение: они проверяют доступность внешних источников и записывают результат в `mart.data_freshness`, не ломая основной ETL при ошибках.
 
@@ -232,7 +232,7 @@ make verify-demo
 | `make bootstrap-superset` | Создать Superset dashboard |
 | `make verify-demo` | Проверить демо-стенд end-to-end |
 
-## Структура Проекта
+## Структура проекта
 
 ```text
 conf/
