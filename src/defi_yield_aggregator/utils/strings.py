@@ -1,4 +1,4 @@
-"""Вспомогательные функции для нормализации строк."""
+"""Работа со строками."""
 
 from __future__ import annotations
 
@@ -9,11 +9,7 @@ _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
 
 
 def slugify(value: str) -> str:
-    """Преобразовать произвольную строку в стабильный slug нижнего регистра.
-
-    Функция намеренно остаётся простой и детерминированной, поскольку именно
-    такое поведение требуется для построения канонических аналитических ключей.
-    """
+    """Сделать из строки короткий slug."""
 
     normalized = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     normalized = normalized.strip().lower()

@@ -18,7 +18,7 @@ x-dagster-service: &dagster_service
 services:
   postgres:
     image: postgres:15
-    container_name: defi_yield_postgres
+    container_name: postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: postgres
@@ -37,7 +37,7 @@ services:
 
   dagster-code:
     <<: *dagster_service
-    container_name: defi_yield_dagster_code
+    container_name: dagster-code
     restart: unless-stopped
     command:
       [
@@ -54,7 +54,7 @@ services:
 
   dagster-webserver:
     <<: *dagster_service
-    container_name: defi_yield_dagster_webserver
+    container_name: dagster-webserver
     restart: unless-stopped
     depends_on:
       postgres:
@@ -76,7 +76,7 @@ services:
 
   dagster-daemon:
     <<: *dagster_service
-    container_name: defi_yield_dagster_daemon
+    container_name: dagster-daemon
     restart: unless-stopped
     depends_on:
       postgres:
@@ -93,7 +93,7 @@ services:
 
   superset-init:
     image: apache/superset:4.1.1
-    container_name: defi_yield_superset_init
+    container_name: superset-init
     env_file:
       - .env
     depends_on:
@@ -118,7 +118,7 @@ services:
 
   superset:
     image: apache/superset:4.1.1
-    container_name: defi_yield_superset
+    container_name: superset
     restart: unless-stopped
     env_file:
       - .env
@@ -147,7 +147,7 @@ services:
 
   superset-bootstrap:
     image: apache/superset:4.1.1
-    container_name: defi_yield_superset_bootstrap
+    container_name: superset-bootstrap
     env_file:
       - .env
     environment:

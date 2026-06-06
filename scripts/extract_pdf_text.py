@@ -20,7 +20,7 @@ def _load_reader():
     except ImportError:
         pass
 
-    raise SystemExit("Neither pypdf nor PyPDF2 is installed")
+    raise SystemExit("Нужен пакет pypdf или PyPDF2")
 
 
 def main() -> int:
@@ -32,7 +32,7 @@ def main() -> int:
 
     pdf_path = Path(" ".join(args.pdf_path_parts))
     if not pdf_path.exists():
-        raise SystemExit(f"PDF not found: {pdf_path}")
+        raise SystemExit(f"PDF не найден: {pdf_path}")
 
     reader_cls = _load_reader()
     reader = reader_cls(str(pdf_path))
@@ -42,8 +42,8 @@ def main() -> int:
     end_page = total_pages if args.max_pages <= 0 else min(start_page - 1 + args.max_pages, total_pages)
 
     print(f"PDF: {pdf_path}")
-    print(f"Pages: {total_pages}")
-    print(f"Extracting: {start_page}-{end_page}")
+    print(f"Страниц: {total_pages}")
+    print(f"Извлекаю: {start_page}-{end_page}")
     print("---BEGIN TEXT---")
 
     for index in range(start_page - 1, end_page):

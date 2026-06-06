@@ -1,4 +1,4 @@
-"""Чистые функции преобразования payload'ов DeFiLlama."""
+"""Функции нормализации и расчета витрин."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ ROLLING_WINDOW_DAYS = 7
 
 
 def build_protocol_records(batch: ExtractBatch) -> list[ProtocolRecord]:
-    """Построить набор уникальных записей по протоколам из сырого пакета."""
+    """Собрать уникальные протоколы."""
 
     seen: dict[str, ProtocolRecord] = {}
     for record in batch.records:
@@ -44,7 +44,7 @@ def build_protocol_records(batch: ExtractBatch) -> list[ProtocolRecord]:
 
 
 def build_chain_records(batch: ExtractBatch) -> list[ChainRecord]:
-    """Построить набор уникальных записей по сетям из сырого пакета."""
+    """Собрать уникальные сети."""
 
     seen: dict[str, ChainRecord] = {}
     for record in batch.records:
@@ -58,7 +58,7 @@ def build_chain_records(batch: ExtractBatch) -> list[ChainRecord]:
 
 
 def build_pool_records(batch: ExtractBatch) -> list[PoolRecord]:
-    """Построить канонические записи пулов для справочного слоя stg."""
+    """Собрать справочник пулов."""
 
     seen: dict[tuple[str, str], PoolRecord] = {}
     for record in batch.records:
@@ -86,11 +86,9 @@ def build_yield_snapshot_records(
     *,
     pool_id_overrides: Mapping[str, str] | None = None,
 ) -> list[YieldSnapshotRecord]:
-    """Построить канонические снимки доходности для факт-таблицы.
+    """Собрать снимки доходности.
 
-    Если для части пулов в хранилище уже закреплён pool_id, он должен
-    переиспользоваться и в следующих snapshot'ах, даже если внешний источник
-    слегка изменил описательные поля этого пула между прогонами.
+    Уже известный pool_id переиспользуется, чтобы не плодить дубликаты.
     """
 
     resolved_pool_ids = pool_id_overrides or {}
@@ -116,7 +114,7 @@ def build_yield_snapshot_records(
 def build_enriched_yield_snapshot_records(
     rows: list[YieldSnapshotEnrichmentInput],
 ) -> list[EnrichedYieldSnapshotRecord]:
-    """Построить enriched-слой с rolling-метриками и quality/risk сигналами."""
+    """Добавить качество, риск и метрики за период."""
 
     grouped_rows: dict[str, list[YieldSnapshotEnrichmentInput]] = defaultdict(list)
     for row in sorted(rows, key=lambda item: (item.pool_id, item.snapshot_ts)):
@@ -203,7 +201,7 @@ def build_enriched_yield_snapshot_records(
 def build_pool_health_signal_records(
     rows: list[EnrichedYieldSnapshotRecord],
 ) -> list[PoolHealthSignalRecord]:
-    """Собрать текущие health-сигналы по последнему состоянию каждого пула."""
+    """Собрать текущие сигналы по каждому пулу."""
 
     latest_by_pool: dict[str, EnrichedYieldSnapshotRecord] = {}
     for row in sorted(rows, key=lambda item: (item.pool_id, item.snapshot_ts)):
@@ -234,7 +232,7 @@ def build_pool_health_signal_records(
 def build_pool_opportunity_records(
     rows: list[EnrichedYieldSnapshotRecord],
 ) -> list[PoolOpportunityRecord]:
-    """Собрать витрину актуальных пулов с risk-adjusted opportunity score."""
+    """Собрать рейтинг актуальных пулов."""
 
     latest_by_pool: dict[str, EnrichedYieldSnapshotRecord] = {}
     for row in sorted(rows, key=lambda item: (item.pool_id, item.snapshot_ts)):
@@ -281,7 +279,7 @@ def evaluate_snapshot_quality(
     apy_delta_prev: float | None,
     apy_volatility_7d: float | None,
 ) -> tuple[str, int, str]:
-    """Оценить качество и риск snapshot'а по простому rule-based профилю."""
+    """Оценить качество и риск снимка простыми правилами."""
 
     score = 100
     flags: set[str] = set()
@@ -335,7 +333,7 @@ def evaluate_snapshot_quality(
 
 
 def classify_pool_health_signal(row: EnrichedYieldSnapshotRecord) -> str:
-    """Классифицировать текущее состояние пула для операционной витрины."""
+    """Выбрать короткий статус пула."""
 
     if row.quality_status.startswith("critical") or row.quality_score < 60:
         return "needs_review"
@@ -355,11 +353,10 @@ def classify_pool_health_signal(row: EnrichedYieldSnapshotRecord) -> str:
 
 
 def calculate_opportunity_score(row: EnrichedYieldSnapshotRecord) -> float:
-    """Рассчитать интерпретируемый score привлекательности пула."""
+    """Посчитать оценку привлекательности пула."""
 
     apy_total = max(row.apy_total or 0.0, 0.0)
-    # APY выше 15% на устойчивой основе уже выдающийся результат для DeFi-пула,
-    # поэтому насыщаем компонент APY на этом пороге.
+    # После 15% APY вклад доходности больше не растет.
     apy_component = min(apy_total, 15.0) / 15.0 * 35.0
 
     quality_component = row.quality_score / 100.0 * 30.0
@@ -367,7 +364,7 @@ def calculate_opportunity_score(row: EnrichedYieldSnapshotRecord) -> float:
     if row.tvl_usd is None or row.tvl_usd <= 0:
         liquidity_component = 0.0
     else:
-        # 1k USD -> 0 баллов, 1m+ USD -> максимум.
+        # Чем выше TVL, тем больше баллов, но есть верхний предел.
         liquidity_component = min(max(log10(row.tvl_usd) - 3.0, 0.0), 3.0) / 3.0 * 15.0
 
     volatility = row.apy_volatility_7d or 0.0
@@ -394,7 +391,7 @@ def calculate_opportunity_score(row: EnrichedYieldSnapshotRecord) -> float:
 
 
 def classify_opportunity_bucket(score: float) -> str:
-    """Классифицировать пул по итоговому opportunity score."""
+    """Разложить пул по группе оценки."""
 
     if score >= 75.0:
         return "core"

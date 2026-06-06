@@ -1,10 +1,8 @@
-"""Вспомогательные функции для построения канонических идентификаторов."""
+"""Идентификаторы для аналитики."""
 
 from __future__ import annotations
 
 import hashlib
-
-from defi_yield_aggregator.utils.strings import slugify
 
 
 def make_canonical_pool_id(
@@ -15,18 +13,12 @@ def make_canonical_pool_id(
     chain_name: str,
     symbol: str | None,
 ) -> str:
-    """Построить детерминированный идентификатор пула для аналитического слоя.
-
-    Для повторных загрузок важно, чтобы ключ зависел только от действительно
-    стабильного внешнего идентификатора. Описательные поля вроде protocol,
-    chain или symbol могут со временем меняться у источника и не должны
-    порождать новый pool_id для уже известного source_pool_id.
-    """
+    """Построить стабильный pool_id по источнику и внешнему id."""
 
     base = "|".join(
         [
-            slugify(source_name),
-            slugify(source_pool_id),
+            source_name.strip().lower(),
+            source_pool_id.strip(),
         ]
     )
     digest = hashlib.sha256(base.encode("utf-8")).hexdigest()[:16]

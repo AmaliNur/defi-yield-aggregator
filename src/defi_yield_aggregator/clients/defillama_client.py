@@ -1,4 +1,4 @@
-"""HTTP-клиент для работы с API доходностей DeFiLlama."""
+"""Клиент DeFiLlama."""
 
 from __future__ import annotations
 
@@ -8,19 +8,22 @@ from uuid import uuid4
 
 import httpx
 
+from defi_yield_aggregator import __version__
 from defi_yield_aggregator.models.defillama import DefiLlamaPoolRecord, ExtractBatch
 from defi_yield_aggregator.settings import Settings
 
+USER_AGENT = f"defi-yield-aggregator/{__version__}"
+
 
 class DefiLlamaClient:
-    """Тонкий и явный клиент-обёртка над endpoint'ом пулов DeFiLlama."""
+    """Загружает пулы DeFiLlama."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._client = httpx.Client(
             base_url=settings.defillama_base_url,
             timeout=settings.http_timeout_seconds,
-            headers={"User-Agent": "defi-yield-aggregator/0.1.0"},
+            headers={"User-Agent": USER_AGENT},
         )
 
     def fetch_pools(self) -> ExtractBatch:

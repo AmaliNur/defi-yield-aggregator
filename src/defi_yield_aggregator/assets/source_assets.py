@@ -1,4 +1,4 @@
-"""Dagster assets для дополнительных источников контекста."""
+"""Ресурсы Dagster для проверочных источников."""
 
 from dagster import AssetExecutionContext, MaterializeResult, asset
 
@@ -18,19 +18,19 @@ def _get_repository() -> AnalyticsRepository:
 
 @asset(group_name="raw", compute_kind="graphql")
 def raw_thegraph_subgraph_meta(context: AssetExecutionContext) -> SourceContextRecord:
-    """Опросить The Graph subgraph `_meta` как дополнительный источник контекста."""
+    """Проверить The Graph."""
 
     record = TheGraphClient(get_settings()).fetch_subgraph_meta()
-    context.log.info("The Graph source status: %s", record.status)
+    context.log.info("Статус The Graph: %s", record.status)
     return record
 
 
 @asset(group_name="raw", compute_kind="rpc")
 def raw_ethereum_rpc_head(context: AssetExecutionContext) -> SourceContextRecord:
-    """Опросить Ethereum JSON-RPC и получить текущую высоту блока."""
+    """Проверить Ethereum RPC."""
 
     record = EthereumRpcClient(get_settings()).fetch_chain_head()
-    context.log.info("Ethereum RPC source status: %s", record.status)
+    context.log.info("Статус Ethereum RPC: %s", record.status)
     return record
 
 
@@ -39,10 +39,10 @@ def mart_thegraph_data_freshness(
     context: AssetExecutionContext,
     raw_thegraph_subgraph_meta: SourceContextRecord,
 ) -> MaterializeResult:
-    """Записать статус The Graph в общую freshness-витрину."""
+    """Записать статус The Graph."""
 
     _get_repository().upsert_source_context(raw_thegraph_subgraph_meta)
-    context.log.info("Freshness-строка The Graph обновлена")
+    context.log.info("Строка свежести The Graph обновлена")
     return _to_materialize_result(raw_thegraph_subgraph_meta)
 
 
@@ -51,10 +51,10 @@ def mart_ethereum_rpc_data_freshness(
     context: AssetExecutionContext,
     raw_ethereum_rpc_head: SourceContextRecord,
 ) -> MaterializeResult:
-    """Записать статус RPC endpoint-а в общую freshness-витрину."""
+    """Записать статус Ethereum RPC."""
 
     _get_repository().upsert_source_context(raw_ethereum_rpc_head)
-    context.log.info("Freshness-строка Ethereum RPC обновлена")
+    context.log.info("Строка свежести Ethereum RPC обновлена")
     return _to_materialize_result(raw_ethereum_rpc_head)
 
 

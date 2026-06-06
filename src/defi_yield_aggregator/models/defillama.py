@@ -1,4 +1,4 @@
-"""Типизированные модели для извлечения и нормализации данных DeFiLlama."""
+"""Модели данных для пулов и снимков доходности."""
 
 from __future__ import annotations
 
@@ -12,12 +12,7 @@ from defi_yield_aggregator.utils.strings import slugify
 
 
 class DefiLlamaPoolRecord(BaseModel):
-    """Подмножество yield-payload'а DeFiLlama, используемое в проекте.
-
-    Внешний API может возвращать существенно больше полей. Для MVP-хранилища
-    сохраняются только те атрибуты, которые нужны для нормализации,
-    построения справочников и загрузки аналитических снимков.
-    """
+    """Поля пула, которые нужны проекту."""
 
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
 
@@ -38,12 +33,7 @@ class DefiLlamaPoolRecord(BaseModel):
     @field_validator("reward_tokens", "underlying_tokens", mode="before")
     @classmethod
     def normalize_optional_token_lists(cls, value: object) -> object:
-        """Нормализовать null-значения списков токенов из внешнего API.
-
-        DeFiLlama иногда возвращает rewardTokens/underlyingTokens = null.
-        Для внутренней модели проекта такие значения безопасно приводятся
-        к пустому списку, чтобы extractor не падал на валидации.
-        """
+        """Заменить отсутствующий список токенов на пустой список."""
 
         return [] if value is None else value
 
@@ -70,12 +60,7 @@ class DefiLlamaPoolRecord(BaseModel):
         )
 
     def effective_apy_total(self) -> float | None:
-        """Выбрать итоговое значение APY из доступных полей.
-
-        Порядок приоритета:
-        1. Итоговый APY, напрямую переданный внешним источником.
-        2. Производное значение APY, рассчитанное как сумма base и reward.
-        """
+        """Вернуть итоговый APY: готовый или сумму базового и бонусного."""
 
         if self.apy_total_reported is not None:
             return self.apy_total_reported
@@ -87,7 +72,7 @@ class DefiLlamaPoolRecord(BaseModel):
 
 
 class ExtractBatch(BaseModel):
-    """Пакет данных одного extractor-run, проходящий через граф asset'ов Dagster."""
+    """Один пакет данных от внешнего источника."""
 
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -100,7 +85,7 @@ class ExtractBatch(BaseModel):
 
     @classmethod
     def empty(cls) -> ExtractBatch:
-        """Создать пустой пакет для защитных fallback-сценариев."""
+        """Создать пустой пакет на случай ошибки."""
 
         return cls(
             run_id="manual-empty",

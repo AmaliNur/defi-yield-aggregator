@@ -1,8 +1,4 @@
-"""Сервисы записи данных и пересборки витрин аналитического хранилища.
-
-Repository-слой инкапсулирует весь SQL, чтобы функции Dagster assets
-оставались компактными, читаемыми и сфокусированными на оркестрации.
-"""
+"""Запись данных в базу и пересборка витрин."""
 
 from __future__ import annotations
 
@@ -28,13 +24,13 @@ from defi_yield_aggregator.models.sources import SourceContextRecord
 
 
 class AnalyticsRepository:
-    """Repository, отвечающий за запись данных и обновление витрин."""
+    """Работает с SQL-таблицами проекта."""
 
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
     def insert_raw_payload(self, batch: ExtractBatch) -> None:
-        """Сохранить сырой ответ extractor-а для трассируемости и повторной обработки."""
+        """Сохранить сырой ответ источника."""
 
         payload_hash = batch.raw_payload.get("payload_hash", "")
         statement = text(
@@ -78,7 +74,7 @@ class AnalyticsRepository:
             )
 
     def upsert_source_context(self, record: SourceContextRecord) -> None:
-        """Сохранить состояние дополнительного источника в общую freshness-витрину."""
+        """Сохранить статус проверочного источника."""
 
         self.upsert_data_freshness(
             source_name=record.source_name,
@@ -193,7 +189,7 @@ class AnalyticsRepository:
         source_name: str,
         source_pool_ids: Iterable[str],
     ) -> dict[str, str]:
-        """Вернуть закреплённые в stg.pools идентификаторы по внешним pool id."""
+        """Вернуть уже известные pool_id."""
 
         unique_source_pool_ids = list(dict.fromkeys(source_pool_ids))
         if not unique_source_pool_ids:
@@ -264,7 +260,7 @@ class AnalyticsRepository:
         return len(rows)
 
     def get_yield_snapshot_enrichment_inputs(self) -> list[YieldSnapshotEnrichmentInput]:
-        """Вернуть joined-набор snapshot'ов и справочников для enriched-слоя."""
+        """Вернуть данные для расчета обогащенного слоя."""
 
         statement = text(
             """
@@ -374,8 +370,261 @@ class AnalyticsRepository:
                 connection.execute(insert_statement, rows)
         return len(rows)
 
+    def rebuild_yield_snapshots_enriched(self, *, lookback_days: int) -> dict[str, int]:
+        """Пересобрать enrichment в SQL без загрузки всей истории в Python."""
+
+        bounded_lookback_days = max(1, lookback_days)
+        delete_statement = text("TRUNCATE TABLE int.yield_snapshots_enriched")
+        insert_statement = text(
+            """
+            WITH latest_snapshot AS (
+                SELECT MAX(snapshot_ts) AS max_snapshot_ts
+                FROM stg.yield_snapshots
+            ),
+            base AS (
+                SELECT
+                    ys.snapshot_ts,
+                    ys.pool_id,
+                    p.protocol_slug,
+                    p.chain_slug,
+                    p.symbol,
+                    p.pool_type,
+                    p.stablecoin,
+                    p.exposure,
+                    ys.tvl_usd,
+                    ys.apy_base,
+                    ys.apy_reward,
+                    ys.apy_total,
+                    ys.source_name,
+                    ys.extracted_at,
+                    ys.quality_status AS source_quality_status
+                FROM stg.yield_snapshots AS ys
+                INNER JOIN stg.pools AS p
+                    ON p.pool_id = ys.pool_id
+                CROSS JOIN latest_snapshot AS latest
+                WHERE latest.max_snapshot_ts IS NULL
+                   OR ys.snapshot_ts >= latest.max_snapshot_ts - (:lookback_days * INTERVAL '1 day')
+            ),
+            metrics AS (
+                SELECT
+                    base.*,
+                    ROUND(
+                        (
+                            base.apy_total
+                            - LAG(base.apy_total) OVER (
+                                PARTITION BY base.pool_id
+                                ORDER BY base.snapshot_ts
+                            )
+                        ),
+                        6
+                    ) AS apy_delta_prev,
+                    ROUND(
+                        (
+                            base.tvl_usd
+                            - LAG(base.tvl_usd) OVER (
+                                PARTITION BY base.pool_id
+                                ORDER BY base.snapshot_ts
+                            )
+                        ),
+                        4
+                    ) AS tvl_delta_prev,
+                    ROUND(
+                        AVG(base.apy_total) OVER (
+                            PARTITION BY base.pool_id
+                            ORDER BY base.snapshot_ts
+                            RANGE BETWEEN INTERVAL '1 day' PRECEDING AND CURRENT ROW
+                        ),
+                        6
+                    ) AS apy_avg_24h,
+                    ROUND(
+                        AVG(base.apy_total) OVER (
+                            PARTITION BY base.pool_id
+                            ORDER BY base.snapshot_ts
+                            RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW
+                        ),
+                        6
+                    ) AS apy_avg_7d,
+                    ROUND(
+                        AVG(base.tvl_usd) OVER (
+                            PARTITION BY base.pool_id
+                            ORDER BY base.snapshot_ts
+                            RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW
+                        ),
+                        4
+                    ) AS tvl_avg_7d,
+                    CASE
+                        WHEN COUNT(base.apy_total) OVER (
+                            PARTITION BY base.pool_id
+                            ORDER BY base.snapshot_ts
+                            RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW
+                        ) < 2
+                            THEN NULL
+                        ELSE ROUND(
+                            STDDEV_POP(base.apy_total) OVER (
+                                PARTITION BY base.pool_id
+                                ORDER BY base.snapshot_ts
+                                RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW
+                            ),
+                            6
+                        )
+                    END AS apy_volatility_7d,
+                    (
+                        COUNT(*) OVER (
+                            PARTITION BY base.pool_id
+                            ORDER BY base.snapshot_ts
+                            RANGE BETWEEN INTERVAL '7 days' PRECEDING AND CURRENT ROW
+                        )
+                    )::INTEGER AS observations_7d
+                FROM base
+            ),
+            scored AS (
+                SELECT
+                    metrics.*,
+                    GREATEST(
+                        0,
+                        100 - (
+                            CASE
+                                WHEN metrics.tvl_usd IS NULL OR metrics.tvl_usd <= 0 THEN 45
+                                WHEN metrics.tvl_usd < :low_liquidity_tvl_usd THEN 10
+                                ELSE 0
+                            END
+                            + CASE
+                                WHEN metrics.apy_total IS NULL THEN 30
+                                ELSE
+                                    CASE
+                                        WHEN ABS(metrics.apy_total) > :extreme_apy_threshold
+                                        THEN 25
+                                        ELSE 0
+                                    END
+                                    + CASE
+                                        WHEN ABS(metrics.apy_delta_prev) > :apy_jump_threshold
+                                        THEN 15
+                                        ELSE 0
+                                    END
+                                    + CASE
+                                        WHEN metrics.apy_volatility_7d > :high_volatility_threshold
+                                        THEN 10
+                                        ELSE 0
+                                    END
+                            END
+                        )
+                    )::INTEGER AS quality_score
+                FROM metrics
+            )
+            INSERT INTO int.yield_snapshots_enriched (
+                snapshot_ts,
+                pool_id,
+                protocol_slug,
+                chain_slug,
+                symbol,
+                pool_type,
+                stablecoin,
+                exposure,
+                tvl_usd,
+                apy_base,
+                apy_reward,
+                apy_total,
+                source_name,
+                extracted_at,
+                source_quality_status,
+                quality_status,
+                quality_score,
+                apy_delta_prev,
+                tvl_delta_prev,
+                apy_avg_24h,
+                apy_avg_7d,
+                tvl_avg_7d,
+                apy_volatility_7d,
+                observations_7d,
+                risk_level,
+                updated_at
+            )
+            SELECT
+                scored.snapshot_ts,
+                scored.pool_id,
+                scored.protocol_slug,
+                scored.chain_slug,
+                scored.symbol,
+                scored.pool_type,
+                scored.stablecoin,
+                scored.exposure,
+                scored.tvl_usd,
+                scored.apy_base,
+                scored.apy_reward,
+                scored.apy_total,
+                scored.source_name,
+                scored.extracted_at,
+                scored.source_quality_status,
+                CASE
+                    WHEN scored.tvl_usd IS NULL OR scored.tvl_usd <= 0
+                        THEN 'critical_invalid_tvl'
+                    WHEN scored.apy_total IS NULL
+                        THEN 'warning_missing_apy'
+                    WHEN ABS(scored.apy_total) > :extreme_apy_threshold
+                        THEN 'warning_extreme_apy'
+                    WHEN ABS(scored.apy_delta_prev) > :apy_jump_threshold
+                        THEN 'warning_apy_jump'
+                    WHEN scored.apy_volatility_7d > :high_volatility_threshold
+                        THEN 'warning_high_volatility'
+                    WHEN scored.tvl_usd < :low_liquidity_tvl_usd
+                        THEN 'warning_low_liquidity'
+                    ELSE scored.source_quality_status
+                END AS quality_status,
+                scored.quality_score,
+                scored.apy_delta_prev,
+                scored.tvl_delta_prev,
+                scored.apy_avg_24h,
+                scored.apy_avg_7d,
+                scored.tvl_avg_7d,
+                scored.apy_volatility_7d,
+                scored.observations_7d,
+                CASE
+                    WHEN scored.tvl_usd IS NULL
+                        OR scored.tvl_usd <= 0
+                        OR ABS(scored.apy_total) > :extreme_apy_threshold
+                        OR scored.quality_score < 60
+                        THEN 'high'
+                    WHEN scored.tvl_usd < :low_liquidity_tvl_usd
+                        OR ABS(scored.apy_delta_prev) > :apy_jump_threshold
+                        OR scored.apy_volatility_7d > :high_volatility_threshold
+                        OR scored.quality_score < 85
+                        THEN 'medium'
+                    ELSE 'low'
+                END AS risk_level,
+                NOW()
+            FROM scored
+            """
+        )
+        summary_statement = text(
+            """
+            SELECT
+                COUNT(*)::INTEGER AS row_count,
+                COUNT(*) FILTER (WHERE risk_level = 'high')::INTEGER AS high_risk_count,
+                COUNT(DISTINCT pool_id)::INTEGER AS pool_count
+            FROM int.yield_snapshots_enriched
+            """
+        )
+        parameters = {
+            "lookback_days": bounded_lookback_days,
+            "low_liquidity_tvl_usd": 10_000.0,
+            "extreme_apy_threshold": 100.0,
+            "apy_jump_threshold": 15.0,
+            "high_volatility_threshold": 10.0,
+        }
+
+        with self._engine.begin() as connection:
+            connection.execute(delete_statement)
+            connection.execute(insert_statement, parameters)
+            summary = connection.execute(summary_statement).one()
+
+        return {
+            "row_count": int(summary.row_count),
+            "high_risk_count": int(summary.high_risk_count),
+            "pool_count": int(summary.pool_count),
+        }
+
     def get_latest_enriched_snapshots(self) -> list[EnrichedYieldSnapshotRecord]:
-        """Вернуть последнее enriched-состояние каждого пула."""
+        """Вернуть последнее состояние каждого пула."""
 
         statement = text(
             """
@@ -534,7 +783,7 @@ class AnalyticsRepository:
         return len(rows)
 
     def rebuild_pool_latest(self) -> int:
-        """Пересобрать витрину текущего состояния для табличных дашбордов Superset."""
+        """Пересобрать витрину текущих пулов."""
 
         delete_statement = text("TRUNCATE TABLE mart.pool_latest")
         insert_statement = text(
@@ -585,7 +834,7 @@ class AnalyticsRepository:
             return int(connection.execute(count_statement).scalar_one())
 
     def rebuild_protocol_yield_daily(self) -> int:
-        """Пересобрать агрегаты по протоколам и сетям для BI-сравнения."""
+        """Пересобрать дневные итоги по протоколам."""
 
         delete_statement = text("TRUNCATE TABLE mart.protocol_yield_daily")
         insert_statement = text(
@@ -638,7 +887,7 @@ class AnalyticsRepository:
             return int(connection.execute(count_statement).scalar_one())
 
     def rebuild_pool_yield_daily(self) -> int:
-        """Пересобрать дневную rollup-витрину для стабильных BI-запросов по времени."""
+        """Пересобрать дневные итоги по пулам."""
 
         delete_statement = text("TRUNCATE TABLE mart.pool_yield_daily")
         insert_statement = text(
@@ -692,7 +941,7 @@ class AnalyticsRepository:
         status: str,
         details: dict[str, object] | None = None,
     ) -> None:
-        """Обновить витрину свежести данных для эксплуатационного контроля."""
+        """Обновить статус свежести источника."""
 
         current_time = datetime.now(UTC)
         lag_minutes = int((current_time - extracted_at).total_seconds() // 60)

@@ -1,9 +1,4 @@
-"""Централизованные настройки приложения.
-
-Конфигурация проекта хранится в явном и типизированном виде. Это упрощает
-сопровождение ETL-слоя, облегчает проверку конфигурации и снижает риск ошибок
-при дальнейшем развитии проекта.
-"""
+"""Настройки проекта из переменных окружения."""
 
 from __future__ import annotations
 
@@ -35,7 +30,7 @@ DEFAULT_THEGRAPH_HEALTH_QUERY = """
 
 
 class Settings(BaseSettings):
-    """Параметры запуска, загружаемые из переменных окружения."""
+    """Все параметры запуска."""
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -56,6 +51,21 @@ class Settings(BaseSettings):
     http_timeout_seconds: int = Field(default=30, ge=5, le=120)
     http_max_retries: int = Field(default=3, ge=0, le=10)
 
+    beefy_base_url: str = Field(default="https://api.beefy.finance")
+    beefy_vaults_path: str = Field(default="/vaults")
+    beefy_apy_path: str = Field(default="/apy")
+    beefy_tvl_path: str = Field(default="/tvl")
+    beefy_max_vaults: int = Field(default=2000, ge=1, le=5000)
+
+    morpho_graphql_url: str = Field(default="https://api.morpho.org/graphql")
+    morpho_chain_ids: str = Field(default="1,8453")
+    morpho_max_vaults: int = Field(default=250, ge=1, le=1000)
+
+    lido_base_url: str = Field(default="https://eth-api.lido.fi")
+    lido_steth_apr_sma_path: str = Field(default="/v1/protocol/steth/apr/sma")
+    lido_steth_stats_path: str = Field(default="/v1/protocol/steth/stats")
+    lido_steth_price_path: str = Field(default="/v1/protocol/steth/price")
+
     thegraph_graphql_url: str | None = Field(default=None)
     thegraph_gateway_url: str = Field(default="https://gateway.thegraph.com/api")
     thegraph_api_key: str | None = Field(default=None)
@@ -66,10 +76,11 @@ class Settings(BaseSettings):
     rpc_chain_name: str = Field(default="ethereum")
 
     snapshot_freshness_threshold_minutes: int = Field(default=90, ge=1, le=1440)
+    enrichment_lookback_days: int = Field(default=8, ge=1, le=30)
 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    """Вернуть закэшированный объект настроек приложения."""
+    """Вернуть настройки проекта."""
 
     return Settings()

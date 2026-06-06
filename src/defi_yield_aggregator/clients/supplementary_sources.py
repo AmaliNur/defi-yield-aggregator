@@ -1,4 +1,4 @@
-"""Clients for supplementary context sources: The Graph and on-chain RPC."""
+"""Клиенты для проверочных источников: The Graph и Ethereum RPC."""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ from typing import Any, NamedTuple
 
 import httpx
 
+from defi_yield_aggregator import __version__
 from defi_yield_aggregator.models.sources import SourceContextRecord
 from defi_yield_aggregator.settings import Settings
 
-USER_AGENT = "defi-yield-aggregator/0.1.0"
+USER_AGENT = f"defi-yield-aggregator/{__version__}"
 
 
 class TheGraphEndpoint(NamedTuple):
@@ -19,13 +20,13 @@ class TheGraphEndpoint(NamedTuple):
 
 
 class TheGraphClient:
-    """Small GraphQL client for a configured The Graph subgraph."""
+    """Запрашивает настроенный subgraph The Graph."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
     def fetch_subgraph_meta(self) -> SourceContextRecord:
-        """Fetch subgraph metadata and a tiny protocol context query."""
+        """Получить короткий статус subgraph-а."""
 
         extracted_at = datetime.now(UTC)
         endpoint = self._resolve_endpoint()
@@ -165,13 +166,13 @@ class TheGraphClient:
 
 
 class EthereumRpcClient:
-    """Small JSON-RPC client for the current Ethereum chain head."""
+    """Запрашивает текущий блок Ethereum через JSON-RPC."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
     def fetch_chain_head(self) -> SourceContextRecord:
-        """Fetch the current block number through JSON-RPC."""
+        """Получить номер текущего блока."""
 
         extracted_at = datetime.now(UTC)
         endpoint_url = _clean(self._settings.rpc_ethereum_url)
@@ -231,7 +232,7 @@ class EthereumRpcClient:
 
 
 def parse_rpc_quantity(value: object) -> int | None:
-    """Convert an Ethereum JSON-RPC hex quantity into an int."""
+    """Преобразовать hex-число RPC в int."""
 
     if not isinstance(value, str) or not value.startswith("0x"):
         return None
@@ -268,9 +269,9 @@ def _thegraph_error_hint(errors: list[object]) -> str | None:
     combined = " ".join(messages).lower()
     if "malformed api key" in combined:
         return (
-            "The Graph gateway rejected the key format. Use a Subgraph Studio API key "
-            "for subgraph queries, not a Token API/server key."
+            "The Graph отклонил формат ключа. Для subgraph-запросов нужен "
+            "Subgraph Studio API key, а не Token API/server key."
         )
     if "api key not found" in combined:
-        return "The key format looks valid, but The Graph could not find this API key."
+        return "Формат ключа похож на правильный, но The Graph не нашел этот API key."
     return None

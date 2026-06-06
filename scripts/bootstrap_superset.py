@@ -1,4 +1,4 @@
-"""Инициализация Apache Superset: подключение к БД, datasets, charts и dashboard.
+"""Настройка Apache Superset для демо.
 
 Запуск:
     python bootstrap_superset.py
@@ -46,10 +46,11 @@ DATASETS = [
     ("Protocol Yield Daily", "mart", "protocol_yield_daily"),
     ("Pool Health Signals", "mart", "pool_health_signals"),
     ("Pool Opportunities", "mart", "pool_opportunities_latest"),
-    ("Data Freshness", "mart", "data_freshness"),
 ]
 
-# Имена графиков, созданных bootstrap-скриптом; используются при очистке.
+INTERNAL_DATASETS = {("mart", "data_freshness")}
+
+# Имена графиков для очистки перед новым запуском.
 CHART_NAMES = [
     "Total Pools Monitored",
     "Total TVL (USD)",
@@ -73,7 +74,7 @@ CHART_NAMES = [
 
 
 class SupersetClient:
-    """Тонкая обертка над Superset REST API v1."""
+    """Клиент Superset API."""
 
     def __init__(self, base_url: str, username: str, password: str) -> None:
         self.base_url = base_url
@@ -108,17 +109,23 @@ class SupersetClient:
     # -- очистка ------------------------------------------------------------
 
     def cleanup(self) -> None:
-        """Удаляет все charts и dashboards, созданные bootstrap-скриптом."""
-        # Сначала удаляем dashboards, потому что они ссылаются на charts.
+        """Удалить старые графики и дашборд проекта."""
+        # Сначала удаляем дашборд, потом связанные графики.
         for d in self._get("/api/v1/dashboard/", params={"page_size": 100}).json().get("result", []):
             if d.get("dashboard_title") == DASHBOARD_TITLE:
                 self._delete(f"/api/v1/dashboard/{d['id']}")
-                log.info("Deleted dashboard id=%d", d["id"])
+                log.info("Удален дашборд id=%d", d["id"])
 
         for c in self._get("/api/v1/chart/", params={"page_size": 200}).json().get("result", []):
             if c.get("slice_name") in CHART_NAMES:
                 self._delete(f"/api/v1/chart/{c['id']}")
-                log.info("Deleted chart id=%d '%s'", c["id"], c["slice_name"])
+                log.info("Удален график id=%d '%s'", c["id"], c["slice_name"])
+
+        for ds in self._get("/api/v1/dataset/", params={"page_size": 500}).json().get("result", []):
+            dataset_key = (ds.get("schema"), ds.get("table_name"))
+            if dataset_key in INTERNAL_DATASETS:
+                self._delete(f"/api/v1/dataset/{ds['id']}")
+                log.info("Удален служебный датасет id=%d '%s.%s'", ds["id"], *dataset_key)
 
     # -- база данных --------------------------------------------------------
 
@@ -127,7 +134,7 @@ class SupersetClient:
         resp.raise_for_status()
         for r in resp.json().get("result", []):
             if r["database_name"] == DATABASE_NAME:
-                log.info("Database '%s' exists (id=%d)", DATABASE_NAME, r["id"])
+                log.info("База '%s' уже есть (id=%d)", DATABASE_NAME, r["id"])
                 return r["id"]
 
         resp = self._post("/api/v1/database/", json={
@@ -139,7 +146,7 @@ class SupersetClient:
         })
         resp.raise_for_status()
         db_id = resp.json()["id"]
-        log.info("Created database '%s' (id=%d)", DATABASE_NAME, db_id)
+        log.info("Создана база '%s' (id=%d)", DATABASE_NAME, db_id)
         return db_id
 
     # -- датасеты -----------------------------------------------------------
@@ -149,7 +156,7 @@ class SupersetClient:
         resp.raise_for_status()
         for ds in resp.json().get("result", []):
             if ds.get("table_name") == table and ds.get("schema") == schema:
-                log.info("Dataset '%s.%s' exists (id=%d)", schema, table, ds["id"])
+                log.info("Датасет '%s.%s' уже есть (id=%d)", schema, table, ds["id"])
                 return ds["id"]
 
         resp = self._post("/api/v1/dataset/", json={
@@ -159,13 +166,13 @@ class SupersetClient:
         })
         resp.raise_for_status()
         ds_id = resp.json()["id"]
-        log.info("Created dataset '%s.%s' (id=%d)", schema, table, ds_id)
+        log.info("Создан датасет '%s.%s' (id=%d)", schema, table, ds_id)
         return ds_id
 
     # -- графики ------------------------------------------------------------
 
     def create_chart(self, ds_id: int, name: str, viz_type: str, params: dict) -> int:
-        # Superset 4.x требует ссылку на datasource внутри params.
+        # Superset 4.x требует ссылку на источник данных внутри params.
         params["datasource"] = f"{ds_id}__table"
         params["viz_type"] = viz_type
 
@@ -178,7 +185,7 @@ class SupersetClient:
         })
         resp.raise_for_status()
         chart_id = resp.json()["id"]
-        log.info("Created chart '%s' (id=%d)", name, chart_id)
+        log.info("Создан график '%s' (id=%d)", name, chart_id)
         return chart_id
 
     # -- дашборд ------------------------------------------------------------
@@ -194,7 +201,7 @@ class SupersetClient:
             },
             "TABS-main": {
                 "type": "TABS", "id": "TABS-main",
-                "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4", "TAB-5"],
+                "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4"],
             },
         }
 
@@ -203,7 +210,6 @@ class SupersetClient:
             ("TAB-2", "Protocol Comparison", chart_ids[4:7]),
             ("TAB-3", "Risk & Quality", chart_ids[7:10]),
             ("TAB-4", "Opportunities", chart_ids[10:12]),
-            ("TAB-5", "System Health", chart_ids[12:13]),
         ]
 
         for tab_id, tab_text, tab_charts in tabs:
@@ -240,7 +246,7 @@ class SupersetClient:
         })
         resp.raise_for_status()
         dash_id = resp.json()["id"]
-        log.info("Created dashboard '%s' (id=%d)", title, dash_id)
+        log.info("Создан дашборд '%s' (id=%d)", title, dash_id)
         return dash_id
 
 
@@ -250,14 +256,13 @@ class SupersetClient:
 
 
 def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
-    """Создает все 13 charts и возвращает их id в порядке вкладок."""
+    """Создать все графики и вернуть их id."""
     mk = client.create_chart
     pl = ds["pool_latest"]
     pyd = ds["pool_yield_daily"]
     prd = ds["protocol_yield_daily"]
     phs = ds["pool_health_signals"]
     po = ds["pool_opportunities_latest"]
-    df = ds["data_freshness"]
 
     ids = []
 
@@ -361,17 +366,6 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "donut": True,
     }))
 
-    # ── Вкладка 5: состояние системы ──────────────────────────────────────
-
-    ids.append(mk(df, "ETL Data Freshness", "table", {
-        "all_columns": [
-            "source_name", "status", "extracted_at",
-            "record_count", "lag_minutes",
-        ],
-        "row_limit": 50,
-        "order_desc": False,
-    }))
-
     return ids
 
 
@@ -380,11 +374,9 @@ def _sql(expr: str, label: str) -> dict:
 
 
 def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
-    """Напрямую добавляет dashboard_slices в metadata DB Superset.
+    """Связать дашборд с графиками в базе Superset.
 
-    REST API создает position_json, но не заполняет таблицу связей
-    dashboard_slices, поэтому dashboard UI не находит charts. Эта функция
-    исправляет связь между dashboard и графиками.
+    REST API создает разметку дашборда, но не всегда заполняет таблицу связей.
     """
     engine = create_engine(SUPERSET_DB_URI)
     with engine.begin() as conn:
@@ -400,7 +392,7 @@ def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
                 ),
                 {"did": dashboard_id, "sid": cid},
             )
-    log.info("Linked %d charts to dashboard %d", len(chart_ids), dashboard_id)
+    log.info("К дашборду %d привязано графиков: %d", dashboard_id, len(chart_ids))
 
 
 # ---------------------------------------------------------------------------
@@ -409,26 +401,26 @@ def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
 
 
 def wait_for_superset(url: str, timeout: int = 120) -> None:
-    log.info("Waiting for Superset at %s ...", url)
+    log.info("Ждем Superset: %s ...", url)
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
             if requests.get(f"{url}/health", timeout=5).status_code == 200:
-                log.info("Superset is ready")
+                log.info("Superset готов")
                 return
         except requests.ConnectionError:
             pass
         time.sleep(3)
-    raise RuntimeError(f"Superset not ready after {timeout}s")
+    raise RuntimeError(f"Superset не готов после {timeout} секунд")
 
 
 def main() -> None:
     wait_for_superset(SUPERSET_URL)
 
     client = SupersetClient(SUPERSET_URL, USERNAME, PASSWORD)
-    log.info("Authenticated to Superset")
+    log.info("Вход в Superset выполнен")
 
-    # 0. Очистить артефакты предыдущего bootstrap-запуска.
+    # 0. Удалить старые объекты проекта.
     client.cleanup()
 
     # 1. Подключение к базе данных.
@@ -439,21 +431,21 @@ def main() -> None:
     for _name, schema, table in DATASETS:
         ds_ids[table] = client.ensure_dataset(db_id, schema, table)
 
-    # 3. Графики, которые всегда создаются заново после очистки.
+    # 3. Создать графики заново.
     chart_ids = create_all_charts(client, ds_ids)
 
     # 4. Дашборд.
     dash_id = client.create_dashboard(DASHBOARD_TITLE, chart_ids)
 
-    # 5. Связать charts с dashboard, потому что REST API этого не делает.
+    # 5. Связать графики с дашбордом.
     link_slices_to_dashboard(dash_id, chart_ids)
 
-    log.info("Bootstrap complete! Open %s to view the dashboard.", SUPERSET_URL)
+    log.info("Настройка завершена. Дашборд доступен здесь: %s", SUPERSET_URL)
 
 
 if __name__ == "__main__":
     try:
         main()
     except Exception:
-        log.exception("Bootstrap failed")
+        log.exception("Настройка Superset не выполнена")
         sys.exit(1)

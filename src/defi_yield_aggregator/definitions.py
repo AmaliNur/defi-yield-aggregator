@@ -1,4 +1,4 @@
-"""Точка входа Dagster Definitions."""
+"""Объявление ресурсов Dagster."""
 
 from __future__ import annotations
 
@@ -22,11 +22,37 @@ from defi_yield_aggregator.assets.source_assets import (
     raw_ethereum_rpc_head,
     raw_thegraph_subgraph_meta,
 )
+from defi_yield_aggregator.assets.yield_source_assets import (
+    mart_beefy_data_freshness,
+    mart_lido_data_freshness,
+    mart_morpho_data_freshness,
+    raw_beefy_vaults,
+    raw_lido_steth_apr,
+    raw_morpho_vaults,
+    stg_beefy_reference_data,
+    stg_beefy_yield_snapshots,
+    stg_lido_reference_data,
+    stg_lido_yield_snapshots,
+    stg_morpho_reference_data,
+    stg_morpho_yield_snapshots,
+)
 
 all_assets = [
     raw_defillama_pools,
     stg_defillama_reference_data,
     stg_defillama_yield_snapshots,
+    raw_beefy_vaults,
+    stg_beefy_reference_data,
+    stg_beefy_yield_snapshots,
+    mart_beefy_data_freshness,
+    raw_lido_steth_apr,
+    stg_lido_reference_data,
+    stg_lido_yield_snapshots,
+    mart_lido_data_freshness,
+    raw_morpho_vaults,
+    stg_morpho_reference_data,
+    stg_morpho_yield_snapshots,
+    mart_morpho_data_freshness,
     int_defillama_yield_snapshots_enriched,
     mart_pool_latest,
     mart_pool_yield_daily,

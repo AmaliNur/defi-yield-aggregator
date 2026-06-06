@@ -1,4 +1,4 @@
-# Python
+# Python-кэш
 __pycache__/
 *.py[cod]
 *.pyo
@@ -7,58 +7,58 @@ __pycache__/
 .venv/
 venv/
 
-# Env
+# Локальные переменные окружения
 .env
 .env.*
 !.env.example
 
-# IDE
+# Настройки редакторов
 .idea/
 .vscode/
 
-# OS
+# Системные файлы ОС
 .DS_Store
 Thumbs.db
 
-# Logs
+# Логи
 *.log
 logs/
 
-# Pytest / mypy / cache
+# Кэши проверок
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
 .coverage
 htmlcov/
 
-# Build
+# Сборка пакета
 build/
 dist/
 *.egg-info/
 
-# Jupyter
+# Ноутбуки Jupyter
 .ipynb_checkpoints/
 
-# Local databases / dumps
+# Локальные базы и дампы
 *.sqlite
 *.db
 *.sql.gz
 *.dump
 
-# Docker
+# Локальные Docker-данные
 docker-data/
 volumes/
 
-# Dagster
+# Локальное состояние Dagster
 dagster_home/
 *.db-journal
 history/
 
-# Superset
+# Локальное состояние Superset
 superset_home/
 superset.db
 
-# Temporary files
+# Временные файлы
 tmp/
 temp/
 *.tmp

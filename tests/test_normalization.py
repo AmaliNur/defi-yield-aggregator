@@ -10,13 +10,13 @@ from defi_yield_aggregator.utils.strings import slugify
 
 
 def test_slugify_is_stable_and_ascii() -> None:
-    """Проверить, что slugify работает стабильно и возвращает ASCII-значение."""
+    """Проверить slug для строки с разными символами."""
     assert slugify("Arbitrum One") == "arbitrum-one"
     assert slugify("  USDC.e / Stable ") == "usdc-e-stable"
 
 
 def test_canonical_pool_id_is_deterministic() -> None:
-    """Проверить детерминированность канонического идентификатора пула."""
+    """Проверить стабильность pool_id."""
     pool_id_1 = make_canonical_pool_id(
         source_name="defillama",
         source_pool_id="pool-123",
@@ -35,7 +35,7 @@ def test_canonical_pool_id_is_deterministic() -> None:
 
 
 def test_canonical_pool_id_stays_stable_when_metadata_changes() -> None:
-    """source_pool_id должен переиспользовать один и тот же pool_id между прогонами."""
+    """Один внешний id должен давать один pool_id."""
     original_pool_id = make_canonical_pool_id(
         source_name="defillama",
         source_pool_id="pool-123",
@@ -53,8 +53,28 @@ def test_canonical_pool_id_stays_stable_when_metadata_changes() -> None:
     assert original_pool_id == updated_pool_id
 
 
+def test_canonical_pool_id_keeps_similar_source_ids_separate() -> None:
+    """Похожие внешние id не должны склеиваться."""
+    pool_id_1 = make_canonical_pool_id(
+        source_name="beefy",
+        source_pool_id="curve-usdc/usdt",
+        protocol_name="Beefy",
+        chain_name="Ethereum",
+        symbol="USDC/USDT",
+    )
+    pool_id_2 = make_canonical_pool_id(
+        source_name="beefy",
+        source_pool_id="curve-usdc usdt",
+        protocol_name="Beefy",
+        chain_name="Ethereum",
+        symbol="USDC USDT",
+    )
+
+    assert pool_id_1 != pool_id_2
+
+
 def test_pool_builder_deduplicates_same_source_pool_within_batch() -> None:
-    """Повтор одной и той же source pool записи в batch не должен плодить дубликаты."""
+    """Повтор пула не должен создавать дубликаты."""
     batch = ExtractBatch(
         run_id="test-run",
         source_name="defillama",
@@ -89,7 +109,7 @@ def test_pool_builder_deduplicates_same_source_pool_within_batch() -> None:
 
 
 def test_snapshot_builder_prefers_reported_total_apy() -> None:
-    """Проверить, что builder использует итоговый APY, пришедший от источника."""
+    """Проверить, что готовый APY важнее расчетного."""
     batch = ExtractBatch(
         run_id="test-run",
         source_name="defillama",
@@ -118,7 +138,7 @@ def test_snapshot_builder_prefers_reported_total_apy() -> None:
 
 
 def test_snapshot_builder_derives_total_apy_when_missing() -> None:
-    """Проверить, что builder корректно вычисляет итоговый APY из компонентов."""
+    """Проверить расчет APY из частей."""
     batch = ExtractBatch(
         run_id="test-run",
         source_name="defillama",
@@ -144,7 +164,7 @@ def test_snapshot_builder_derives_total_apy_when_missing() -> None:
 
 
 def test_snapshot_builder_reuses_existing_pool_id_and_deduplicates() -> None:
-    """Повторный прогон должен писать snapshot в уже существующий pool_id."""
+    """Повторный прогон должен использовать старый pool_id."""
     batch = ExtractBatch(
         run_id="test-run",
         source_name="defillama",

@@ -1,4 +1,4 @@
-"""Модели для дополнительных источников контекста."""
+"""Модели для проверочных источников."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 
 class SourceContextRecord(BaseModel):
-    """Короткий результат опроса внешнего источника для monitoring/mart-слоя."""
+    """Короткий статус внешнего источника."""
 
     source_name: str
     endpoint_name: str

@@ -1,9 +1,4 @@
-"""Вспомогательные функции для работы с базой данных.
-
-В проекте используется SQLAlchemy Core как основной интеграционный слой.
-Такой подход даёт надёжный пул соединений, явные транзакционные границы
-и при этом оставляет SQL-логику прозрачной и контролируемой.
-"""
+"""Подключение к базе данных."""
 
 from __future__ import annotations
 
@@ -17,7 +12,7 @@ from defi_yield_aggregator.settings import get_settings
 
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
-    """Создать и закэшировать engine аналитического хранилища."""
+    """Вернуть подключение SQLAlchemy."""
 
     settings = get_settings()
     return create_engine(

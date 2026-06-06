@@ -21,13 +21,13 @@
 
 - Docker Compose стенд для PostgreSQL, Dagster и Apache Superset.
 - Сквозной ETL-пайплайн на Dagster assets.
-- Основной источник данных: DeFiLlama Yields API.
+- Источники доходности: DeFiLlama Yields API, Beefy API, Lido API и Morpho GraphQL API.
 - Дополнительные source-checks через The Graph и Ethereum JSON-RPC.
 - Аналитическое хранилище со слоями `raw`, `stg`, `int`, `mart`.
 - Идемпотентная загрузка raw payload-ов и upsert-операции в staging.
-- Enrichment слой с rolling-метриками, `quality_score`, `risk_level` и health-сигналами.
-- BI-витрины для сравнения протоколов, поиска возможностей и контроля свежести данных.
-- Superset dashboard с 13 графиками и 5 тематическими вкладками.
+- Enrichment слой с rolling-метриками, `quality_score`, `risk_level` и health-сигналами; пересборка выполняется в SQL по ограниченному окну истории.
+- BI-витрины для сравнения протоколов и поиска возможностей.
+- Superset dashboard с 12 графиками и 4 тематическими вкладками.
 - Read-only доступ Superset к аналитической базе через роль `superset_read`.
 - Unit-тесты, Ruff и MyPy для проверки критичной логики проекта.
 
@@ -99,7 +99,7 @@ make run-etl
 make bootstrap-superset
 ```
 
-Bootstrap создает подключение к analytics DB, datasets, 13 charts и dashboard `DeFi Yield Aggregator`.
+Bootstrap создает подключение к analytics DB, datasets, 12 charts и dashboard `DeFi Yield Aggregator`.
 
 ### 6. Проверить demo-стенд
 
@@ -137,10 +137,18 @@ DeFiLlama API
     -> mart.data_freshness
     -> Superset dashboard
 
+Beefy API / Lido API / Morpho GraphQL API
+    -> raw.defillama_pool_payloads
+    -> stg.protocols
+    -> stg.chains
+    -> stg.pools
+    -> stg.yield_snapshots
+    -> int.yield_snapshots_enriched
+    -> mart-витрины
+
 The Graph / Ethereum RPC
     -> raw Dagster context assets
     -> mart.data_freshness
-    -> Superset System Health tab
 ```
 
 Слои хранилища:
@@ -154,7 +162,7 @@ The Graph / Ethereum RPC
 
 ## Superset dashboard
 
-Dashboard называется `DeFi Yield Aggregator` и состоит из 5 вкладок:
+Dashboard называется `DeFi Yield Aggregator` и состоит из 4 вкладок:
 
 | Вкладка | Что Показывает |
 | --- | --- |
@@ -162,7 +170,6 @@ Dashboard называется `DeFi Yield Aggregator` и состоит из 5 
 | Protocol Comparison | Сравнение протоколов и сетей по доходности, качеству и риску |
 | Risk & Quality | Health-сигналы, уровни риска и распределение quality score |
 | Opportunities | Top opportunities и bucket-ы `core`, `promising`, `speculative`, `watchlist` |
-| System Health | Свежесть данных по DeFiLlama, The Graph и Ethereum RPC |
 
 Superset подключается к аналитическим витринам через read-only DSN:
 
@@ -172,7 +179,22 @@ SUPERSET_ANALYTICS_DB_URI=postgresql+psycopg2://superset_read:superset_read@post
 
 ## Дополнительные источники
 
-DeFiLlama остается основным источником доходностей. The Graph и Ethereum RPC добавлены как безопасное расширение: они проверяют доступность внешних источников и записывают результат в `mart.data_freshness`, не ломая основной ETL при ошибках.
+DeFiLlama остается базовым источником доходностей, но пайплайн также загружает нормализованные данные из Beefy API, Lido API и Morpho GraphQL API. Эти источники пишутся в те же `stg.pools` и `stg.yield_snapshots`, поэтому downstream enrichment и BI-витрины работают без изменения схемы.
+
+The Graph и Ethereum RPC добавлены как безопасное расширение: они проверяют доступность внешних источников и записывают результат в `mart.data_freshness`, не ломая основной ETL при ошибках.
+`mart.data_freshness` остается служебной таблицей для администратора и не выводится в публичный Superset dashboard.
+
+### Beefy API
+
+Beefy загружается из публичных endpoint-ов `/vaults`, `/apy` и `/tvl`. По умолчанию берется до 2000 активных или завершенных vaults, APY нормализуется в проценты, TVL сопоставляется с vault id, а экстремальные значения ограничиваются диапазоном существующей SQL-схемы.
+
+### Morpho GraphQL
+
+Morpho загружается через публичный GraphQL endpoint `https://api.morpho.org/graphql`. По умолчанию берутся vaults по сетям Ethereum и Base (`MORPHO_CHAIN_IDS=1,8453`), затем данные приводятся к общей модели пулов и snapshot-ов.
+
+### Lido API
+
+Lido загружается через публичный read-only endpoint `https://eth-api.lido.fi/v1/protocol/steth/apr/sma`. Основной сигнал - 7-дневная SMA APR для stETH; stats/price endpoints используются как необязательное обогащение TVL.
 
 ### Ethereum RPC
 
@@ -254,7 +276,7 @@ sql/init/
 
 src/defi_yield_aggregator/
   assets/                  Dagster assets
-  clients/                 DeFiLlama, The Graph и RPC clients
+  clients/                 DeFiLlama, Beefy, Lido, Morpho, The Graph и RPC clients
   models/                  Pydantic-модели
   repository/              SQL-запись и пересборка витрин
   transforms/              Нормализация, enrichment, scoring
@@ -275,4 +297,4 @@ docs/technical_documentation.md
 
 ## Статус
 
-Проект готов для ВКР/демо: стек поднимается в Docker, данные загружаются, витрины пересобираются, dashboard создается автоматически, дополнительные источники работают как контролируемые health-checks, а воспроизводимость подтверждается `make verify-demo`.
+Проект готов для ВКР/демо: стек поднимается в Docker, данные загружаются из DeFiLlama, Beefy, Lido и Morpho, витрины пересобираются, dashboard создается автоматически, дополнительные источники контролируются через `mart.data_freshness`, а воспроизводимость подтверждается `make verify-demo`.

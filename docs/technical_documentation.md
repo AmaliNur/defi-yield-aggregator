@@ -12,9 +12,9 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 | --- | --- |
 | Оркестрация | Dagster assets, job `hourly_defillama_sync`, schedule `0 * * * *` |
 | Хранилище | PostgreSQL, база `analytics`, слои `raw`, `stg`, `int`, `mart` |
-| Основной источник | DeFiLlama Yields API |
-| Дополнительные источники | The Graph gateway или прямой GraphQL URL, Ethereum JSON-RPC |
-| BI | Apache Superset, 1 dashboard, 13 charts, 5 вкладок |
+| Основные источники доходности | DeFiLlama Yields API, Beefy API, Lido API, Morpho GraphQL API |
+| Дополнительные источники контекста | The Graph gateway или прямой GraphQL URL, Ethereum JSON-RPC |
+| BI | Apache Superset, 1 dashboard, 12 charts, 4 вкладки |
 | Проверки | Pytest, Ruff, MyPy, SQL smoke-checks через `make verify-demo` |
 | Доступ BI к данным | Роль `superset_read` с read-only правами |
 
@@ -66,7 +66,23 @@ DeFiLlama является основным источником. Клиент `
 
 Raw payload сохраняется с `payload_hash`. Для пары `source_name`, `endpoint_name`, `payload_hash` создан уникальный индекс, поэтому повторная загрузка того же payload-а не создает дубликаты.
 
-### 5.2 The Graph
+### 5.2 Beefy API, Lido API и Morpho GraphQL
+
+Beefy, Lido и Morpho добавлены как дополнительные источники доходности без изменения структуры хранилища. Клиенты приводят внешние payload-ы к общей модели `ExtractBatch` и записывают данные в уже существующие таблицы `stg.pools` и `stg.yield_snapshots`.
+
+Что сохраняется:
+
+| Источник | Данные | Куда попадает |
+| --- | --- | --- |
+| Beefy API | Vault id, chain, token/assets, APY, TVL | `raw.defillama_pool_payloads`, `stg.pools`, `stg.yield_snapshots` |
+| Lido API | stETH token metadata, 7-day SMA APR, optional TVL | `raw.defillama_pool_payloads`, `stg.pools`, `stg.yield_snapshots` |
+| Morpho GraphQL API | Vault address, chain id, asset, APY, rewards, TVL | `raw.defillama_pool_payloads`, `stg.pools`, `stg.yield_snapshots` |
+
+Для Beefy используются публичные endpoint-ы `/vaults`, `/apy` и `/tvl`. По умолчанию загружается до 2000 активных или завершенных vaults, APY приводится к процентам, а TVL разворачивается из структуры, сгруппированной по chain id. Для Lido используется read-only endpoint `/v1/protocol/steth/apr/sma`; stats/price endpoint-ы подключены как необязательное TVL-обогащение. Для Morpho используется публичный GraphQL endpoint `MORPHO_GRAPHQL_URL`, по умолчанию с сетями Ethereum и Base.
+
+Если внешний источник временно недоступен, клиент возвращает пустой batch со статусом `warning_error`, а не останавливает весь ETL.
+
+### 5.3 The Graph
 
 The Graph подключен как дополнительный источник контекста. Он не заменяет DeFiLlama и не является обязательным для успешного ETL. Его задача - выполнять обращение к GraphQL subgraph-ам и фиксировать состояние внешнего источника.
 
@@ -81,7 +97,7 @@ The Graph подключен как дополнительный источни�
 
 Важно: для gateway-запросов нужен Subgraph Studio API key. Token API или server-prefixed ключи относятся к другому типу credentials и будут отражены как предупреждение.
 
-### 5.3 Ethereum JSON-RPC
+### 5.4 Ethereum JSON-RPC
 
 RPC-клиент выполняет минимальный on-chain запрос `eth_blockNumber` к `RPC_ETHEREUM_URL`. Результат сохраняется в `mart.data_freshness` как источник `ethereum_rpc`.
 
@@ -114,6 +130,8 @@ Raw слой нужен для воспроизводимости: можно д
 | --- | --- |
 | `int.yield_snapshots_enriched` | Snapshot-ы с rolling-метриками, quality score, risk level и техническими атрибутами |
 
+Слой `int.yield_snapshots_enriched` пересобирается SQL-запросом с оконными функциями. Это снижает расход памяти Dagster worker-а: Python не загружает всю историю `stg.yield_snapshots`, а PostgreSQL считает rolling-метрики по ограниченному окну.
+
 Enrichment добавляет:
 
 | Поле | Смысл |
@@ -137,9 +155,9 @@ Enrichment добавляет:
 | `mart.protocol_yield_daily` | Сравнение протоколов и сетей |
 | `mart.pool_health_signals` | Операционные сигналы качества и риска |
 | `mart.pool_opportunities_latest` | Рейтинг пулов по opportunity score |
-| `mart.data_freshness` | Состояние источников данных и lag загрузки |
+| `mart.data_freshness` | Служебное состояние источников данных и lag загрузки |
 
-Эти таблицы являются основным контрактом для Superset.
+Первые пять mart-таблиц являются основным контрактом для Superset. `mart.data_freshness` остается служебной таблицей администратора и не добавляется в публичный dashboard.
 
 ## 7. Логика качества, риска и возможностей
 
@@ -178,6 +196,15 @@ Opportunity score считается как сумма компонентов AP
 | `raw_defillama_pools` | `raw` | Получение DeFiLlama payload-а |
 | `stg_defillama_reference_data` | `stg` | Обновление протоколов, сетей и пулов |
 | `stg_defillama_yield_snapshots` | `stg` | Запись snapshot-ов доходности |
+| `raw_beefy_vaults` | `raw` | Получение Beefy vault payload-а |
+| `stg_beefy_reference_data` | `stg` | Обновление справочников Beefy |
+| `stg_beefy_yield_snapshots` | `stg` | Запись Beefy snapshot-ов доходности |
+| `raw_lido_steth_apr` | `raw` | Получение Lido stETH APR payload-а |
+| `stg_lido_reference_data` | `stg` | Обновление справочников Lido |
+| `stg_lido_yield_snapshots` | `stg` | Запись Lido snapshot-ов доходности |
+| `raw_morpho_vaults` | `raw` | Получение Morpho GraphQL payload-а |
+| `stg_morpho_reference_data` | `stg` | Обновление справочников Morpho |
+| `stg_morpho_yield_snapshots` | `stg` | Запись Morpho snapshot-ов доходности |
 | `int_defillama_yield_snapshots_enriched` | `int` | Обогащение snapshot-ов |
 | `mart_pool_latest` | `mart` | Последнее состояние пулов |
 | `mart_pool_yield_daily` | `mart` | Дневная витрина по пулам |
@@ -185,6 +212,9 @@ Opportunity score считается как сумма компонентов AP
 | `mart_pool_health_signals` | `mart` | Сигналы качества и риска |
 | `mart_pool_opportunities_latest` | `mart` | Рейтинг возможностей |
 | `mart_data_freshness` | `mart` | Freshness для DeFiLlama |
+| `mart_beefy_data_freshness` | `mart` | Freshness для Beefy |
+| `mart_lido_data_freshness` | `mart` | Freshness для Lido |
+| `mart_morpho_data_freshness` | `mart` | Freshness для Morpho |
 | `raw_thegraph_subgraph_meta` | `raw` | The Graph health-check |
 | `raw_ethereum_rpc_head` | `raw` | RPC health-check |
 | `mart_thegraph_data_freshness` | `mart` | Freshness для The Graph |
@@ -201,7 +231,7 @@ Superset bootstrap находится в `scripts/bootstrap_superset.py` и вы
 3. Удаляет ранее созданный dashboard и charts этого проекта.
 4. Создает подключение к аналитической БД `DeFi Analytics`.
 5. Создает datasets для mart-витрин.
-6. Создает 13 charts.
+6. Создает 12 charts.
 7. Создает dashboard `DeFi Yield Aggregator`.
 8. Привязывает charts к dashboard через таблицу `dashboard_slices`.
 
@@ -220,6 +250,19 @@ Superset подключается к `analytics` через `SUPERSET_ANALYTICS_
 | `HTTP_TIMEOUT_SECONDS` | Таймаут HTTP-запросов |
 | `HTTP_MAX_RETRIES` | Количество повторов DeFiLlama-запроса |
 | `SNAPSHOT_FRESHNESS_THRESHOLD_MINUTES` | Порог свежести snapshot-а |
+| `ENRICHMENT_LOOKBACK_DAYS` | Окно истории для SQL-пересборки enrichment-слоя |
+| `BEEFY_BASE_URL` | Base URL Beefy API |
+| `BEEFY_VAULTS_PATH` | Endpoint списка Beefy vaults |
+| `BEEFY_APY_PATH` | Endpoint APY Beefy |
+| `BEEFY_TVL_PATH` | Endpoint TVL Beefy |
+| `BEEFY_MAX_VAULTS` | Максимальное число Beefy vaults за один run |
+| `MORPHO_GRAPHQL_URL` | GraphQL endpoint Morpho API |
+| `MORPHO_CHAIN_IDS` | Список chain id для Morpho vaults |
+| `MORPHO_MAX_VAULTS` | Максимальное число Morpho vaults за один run |
+| `LIDO_BASE_URL` | Base URL Lido API |
+| `LIDO_STETH_APR_SMA_PATH` | Endpoint 7-day SMA APR для stETH |
+| `LIDO_STETH_STATS_PATH` | Endpoint статистики stETH для optional TVL |
+| `LIDO_STETH_PRICE_PATH` | Endpoint цены stETH для optional TVL |
 | `THEGRAPH_GRAPHQL_URL` | Прямой GraphQL endpoint, если не используется gateway |
 | `THEGRAPH_GATEWAY_URL` | Gateway base URL The Graph |
 | `THEGRAPH_API_KEY` | API key The Graph для gateway-запросов |
@@ -284,7 +327,7 @@ docker compose ps
 | `int.yield_snapshots_enriched` | Таблица не пустая |
 | `mart.pool_latest` | Таблица не пустая |
 | `mart.data_freshness` | Есть строки по источникам |
-| Superset metadata | 1 dashboard, 13 charts, 13 dashboard_slices |
+| Superset metadata | 1 dashboard, 12 charts, 12 dashboard_slices |
 
 ## 13. Идемпотентность и обработка ошибок
 
@@ -295,7 +338,7 @@ docker compose ps
 | Raw payload | Уникальность по `source_name`, `endpoint_name`, `payload_hash` |
 | Staging справочники | `INSERT ... ON CONFLICT DO UPDATE` |
 | Staging snapshot-ы | Upsert по `snapshot_ts`, `pool_id` |
-| Intermediate и mart | Полная пересборка через `TRUNCATE` и insert из актуального слоя |
+| Intermediate и mart | `int` пересобирается по ограниченному окну истории, `mart` пересобирается из актуального `int`-слоя |
 | Superset bootstrap | Удаление старых charts/dashboard проекта и создание свежих |
 | The Graph/RPC ошибки | Запись warning-статуса вместо падения всего job |
 
@@ -323,7 +366,7 @@ docker compose exec -T dagster-code python -m mypy src
 
 | Ограничение | Причина |
 | --- | --- |
-| Один основной источник доходностей | Приоритет текущей версии - стабильный end-to-end flow, а не максимальный охват API |
+| Ограниченный набор источников доходности | Приоритет текущей версии - стабильный end-to-end flow с DeFiLlama, Beefy, Lido и Morpho, а не максимальный охват API |
 | The Graph используется как context health-check | Не требует сложной доменной модели subgraph-а и не ломает основной ETL |
 | RPC делает только `eth_blockNumber` | Минимальный on-chain запрос снижает риск долгих и дорогих вызовов |
 | Нет production-grade monitoring | Роль мониторинга выполняют Dagster UI и `mart.data_freshness` |
