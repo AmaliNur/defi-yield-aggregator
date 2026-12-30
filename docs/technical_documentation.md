@@ -2,7 +2,7 @@
 
 ## 1. Назначение проекта
 
-DeFi Yield Aggregator - учебно-практическая ETL и BI-система для анализа доходности DeFi-пулов. Проект демонстрирует полный путь данных: получение из внешних API, нормализацию, обогащение, хранение в аналитической БД и визуализацию в Apache Superset.
+DeFi Yield Aggregator - ETL и BI-система для анализа доходности DeFi-пулов. Она закрывает полный путь данных: получение из внешних API, нормализацию, обогащение, хранение в аналитической БД и визуализацию в Apache Superset.
 
 Цель проекта - обеспечить воспроизводимый data pipeline, который можно поднять локально и проверить end-to-end: от внешнего источника до готового дашборда.
 
@@ -15,12 +15,19 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 | Основные источники доходности | DeFiLlama Yields API, Beefy API, Lido API, Morpho GraphQL API |
 | Дополнительные источники контекста | The Graph gateway или прямой GraphQL URL, Ethereum JSON-RPC |
 | BI | Apache Superset, 1 dashboard, 12 charts, 4 вкладки |
-| Проверки | Pytest, Ruff, MyPy, SQL smoke-checks через `make verify-demo` |
+| Проверки | Pytest, Ruff и MyPy локально и в GitHub Actions, SQL smoke-checks через `make verify-demo` |
 | Доступ BI к данным | Роль `superset_read` с read-only правами |
 
 ## 3. Контекстная архитектура
 
-![Контекстная архитектура проекта](image.png)
+```mermaid
+flowchart LR
+    A[DeFiLlama] & B[Beefy] & C[Lido] & D[Morpho GraphQL] --> E[Dagster ETL]
+    F[The Graph] & G[Ethereum RPC] -. проверка доступности .-> E
+    E --> H[(PostgreSQL analytics)]
+    H -->|роль superset_read| I[Superset datasets]
+    I --> J[Dashboard DeFi Yield Aggregator]
+```
 
 Проект использует Docker Compose. Все ключевые сервисы поднимаются локально:
 
@@ -36,7 +43,21 @@ DeFi Yield Aggregator - учебно-практическая ETL и BI-сист
 
 ## 4. Поток данных
 
-![Поток данных по слоям хранилища](image-1.png)
+```mermaid
+flowchart TD
+    SRC[DeFiLlama, Beefy, Lido, Morpho] --> RAW[raw.defillama_pool_payloads]
+    SRC --> REF[stg.protocols, stg.chains, stg.pools]
+    SRC --> SNAP[stg.yield_snapshots]
+    REF & SNAP --> INT[int.yield_snapshots_enriched]
+    INT --> M1[mart.pool_latest]
+    INT --> M2[mart.pool_yield_daily]
+    INT --> M3[mart.protocol_yield_daily]
+    INT --> M4[mart.pool_health_signals]
+    INT --> M5[mart.pool_opportunities_latest]
+    M1 & M2 & M3 & M4 & M5 --> BI[Superset]
+    SRC --> FR[mart.data_freshness]
+    CTX[The Graph, Ethereum RPC] --> FR
+```
 
 Пайплайн разделен на четыре слоя данных:
 
@@ -109,9 +130,9 @@ RPC-клиент выполняет минимальный on-chain запрос
 
 | Таблица | Назначение |
 | --- | --- |
-| `raw.defillama_pool_payloads` | Хранит исходные ответы DeFiLlama, `run_id`, `extracted_at`, `payload_hash` и полный JSON |
+| `raw.defillama_pool_payloads` | Хранит исходные ответы DeFiLlama, Beefy, Lido и Morpho, `run_id`, `extracted_at`, `payload_hash` и полный JSON |
 
-Raw слой нужен для воспроизводимости: можно доказать, из какого payload-а были построены downstream-таблицы.
+Raw слой нужен для трассируемости: по нему видно, из какого payload-а построены downstream-таблицы.
 
 ### 6.2 Staging слой
 
@@ -130,7 +151,7 @@ Raw слой нужен для воспроизводимости: можно д
 | --- | --- |
 | `int.yield_snapshots_enriched` | Snapshot-ы с rolling-метриками, quality score, risk level и техническими атрибутами |
 
-Слой `int.yield_snapshots_enriched` пересобирается SQL-запросом с оконными функциями. Это снижает расход памяти Dagster worker-а: Python не загружает всю историю `stg.yield_snapshots`, а PostgreSQL считает rolling-метрики по ограниченному окну.
+Слой `int.yield_snapshots_enriched` пересобирается SQL-запросом с оконными функциями. Это снижает расход памяти Dagster worker-а: Python не загружает всю историю `stg.yield_snapshots`, а PostgreSQL считает rolling-метрики по ограниченному окну. Размер окна задает `ENRICHMENT_LOOKBACK_DAYS` (по умолчанию 8 дней), поэтому `int` и `mart` содержат данные только за этот период. Более старые snapshot-ы остаются в `stg.yield_snapshots`.
 
 Enrichment добавляет:
 
@@ -161,7 +182,7 @@ Enrichment добавляет:
 
 ## 7. Логика качества, риска и возможностей
 
-Качество snapshot-а считается rule-based логикой в `transforms/defillama.py`.
+Качество и риск snapshot-а считаются по правилам в SQL: `AnalyticsRepository.rebuild_yield_snapshots_enriched`. Те же правила реализованы на Python в `transforms/defillama.py` и покрыты unit-тестами, поэтому при изменении порогов нужно править оба места. Health-сигналы и opportunity score считаются в `transforms/defillama.py`.
 
 Основные правила:
 
@@ -235,6 +256,8 @@ Superset bootstrap находится в `scripts/bootstrap_superset.py` и вы
 7. Создает dashboard `DeFi Yield Aggregator`.
 8. Привязывает charts к dashboard через таблицу `dashboard_slices`.
 
+Расположение графиков описано в константе `DASHBOARD_LAYOUT`: вкладки, строки, ширина в колонках сетки и высота. Средняя APY на графиках ограничена 100% для каждого пула, иначе единичные пулы с аномальной APY искажают среднее.
+
 Superset подключается к `analytics` через `SUPERSET_ANALYTICS_DB_URI`, по умолчанию через роль `superset_read`. Эта роль получает только `SELECT` на схемы `stg`, `int` и `mart`.
 
 ## 10. Конфигурация
@@ -248,7 +271,7 @@ Superset подключается к `analytics` через `SUPERSET_ANALYTICS_
 | `DEFILLAMA_BASE_URL` | Base URL DeFiLlama |
 | `DEFILLAMA_POOLS_PATH` | Endpoint списка yield-пулов |
 | `HTTP_TIMEOUT_SECONDS` | Таймаут HTTP-запросов |
-| `HTTP_MAX_RETRIES` | Количество повторов DeFiLlama-запроса |
+| `HTTP_MAX_RETRIES` | Зарезервировано: значение читается, но повторы запросов пока не реализованы |
 | `SNAPSHOT_FRESHNESS_THRESHOLD_MINUTES` | Порог свежести snapshot-а |
 | `ENRICHMENT_LOOKBACK_DAYS` | Окно истории для SQL-пересборки enrichment-слоя |
 | `BEEFY_BASE_URL` | Base URL Beefy API |
@@ -342,11 +365,11 @@ docker compose ps
 | Superset bootstrap | Удаление старых charts/dashboard проекта и создание свежих |
 | The Graph/RPC ошибки | Запись warning-статуса вместо падения всего job |
 
-Такой подход удобен для ВКР и демо: можно несколько раз запускать один и тот же flow, не получая хаотичных дублей.
+Повторная обработка одного и того же пакета не создает дублей. Каждый новый запуск ETL добавляет новый временной срез в `stg.yield_snapshots`: так накапливается история.
 
 ## 14. Тестирование
 
-Локальные проверки описаны в `pyproject.toml` и покрывают критичные чистые функции.
+Настройки проверок описаны в `pyproject.toml`. Те же Ruff, MyPy и Pytest запускаются в GitHub Actions на каждый push в `main` и pull request (`.github/workflows/ci.yml`).
 
 ```powershell
 docker compose exec -T dagster-code python -m pytest
@@ -356,11 +379,12 @@ docker compose exec -T dagster-code python -m mypy src
 
 Тесты покрывают:
 
-| Файл | Что Проверяет |
+| Файл | Что проверяет |
 | --- | --- |
 | `tests/test_normalization.py` | Нормализацию DeFiLlama payload-а и канонические идентификаторы |
 | `tests/test_enrichment.py` | Quality, risk, health signals и opportunity score |
 | `tests/test_supplementary_sources.py` | The Graph/RPC clients, parsing и warning-сценарии |
+| `tests/test_yield_sources.py` | Клиенты Beefy, Lido и Morpho |
 
 ## 15. Ограничения текущей версии
 
@@ -370,19 +394,20 @@ docker compose exec -T dagster-code python -m mypy src
 | The Graph используется как context health-check | Не требует сложной доменной модели subgraph-а и не ломает основной ETL |
 | RPC делает только `eth_blockNumber` | Минимальный on-chain запрос снижает риск долгих и дорогих вызовов |
 | Нет production-grade monitoring | Роль мониторинга выполняют Dagster UI и `mart.data_freshness` |
-| Нет CI/CD | Текущая версия ориентирована на локальный запуск и ручную проверку |
+| Нет автоматического развертывания | CI проверяет код, а стек рассчитан на локальный запуск |
+| Возможен двойной учет TVL | Одна позиция может прийти и из DeFiLlama, и из Beefy, Lido или Morpho; дедупликации между источниками нет |
 
 ## 16. Возможные расширения
 
 Проект уже подготовлен к расширению без полной переработки архитектуры:
 
-| Направление | Как Расширять |
+| Направление | Как расширять |
 | --- | --- |
 | Новые источники | Добавить client, Pydantic model, Dagster asset и запись freshness |
 | On-chain enrichment | Добавить RPC calls или contract calls и отдельные stg/int таблицы |
 | История доходностей | Настроить регулярный schedule и накопление snapshot-ов во времени |
 | Alerting | Читать `mart.pool_health_signals` и `mart.data_freshness` |
-| CI/CD | Запускать pytest, Ruff и MyPy на push/pull request |
+| Интеграционные тесты | Проверять SQL-логику на реальном PostgreSQL в CI |
 | Более строгая безопасность | Вынести секреты в secret manager, заменить demo-пароли |
 
 ## 17. Структура репозитория
@@ -403,4 +428,5 @@ docker compose exec -T dagster-code python -m mypy src
 | `src/defi_yield_aggregator/repository` | SQL-запись и пересборка витрин |
 | `src/defi_yield_aggregator/assets` | Dagster assets |
 | `tests` | Unit-тесты |
-| `docs` | Документация проекта |
+| `docs` | Документация и скриншоты |
+| `.github/workflows` | CI: Ruff, MyPy, Pytest |

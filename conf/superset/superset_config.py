@@ -16,7 +16,7 @@ FEATURE_FLAGS = {
 
 APP_NAME = "DeFi Yield Aggregator"
 
-# Для стартовой версии проекта достаточно простого in-process кэша.
+# Для локального запуска достаточно простого in-process кэша.
 CACHE_CONFIG = {
     "CACHE_TYPE": "SimpleCache",
     "CACHE_DEFAULT_TIMEOUT": 300,

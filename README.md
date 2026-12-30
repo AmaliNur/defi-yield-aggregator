@@ -1,300 +1,171 @@
 # DeFi Yield Aggregator
 
-Учебно-практический ETL/BI-проект для ВКР: система собирает данные о доходности DeFi-пулов, нормализует их в PostgreSQL, обогащает quality/risk метриками и показывает результат в Apache Superset.
+[![CI](https://github.com/AmaliNur/defi-yield-aggregator/actions/workflows/ci.yml/badge.svg)](https://github.com/AmaliNur/defi-yield-aggregator/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
+![Dagster](https://img.shields.io/badge/Dagster-1.9-654FF0)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql&logoColor=white)
+![Superset](https://img.shields.io/badge/Apache%20Superset-4.1-20A6C9)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-Проект собран как воспроизводимый demo-стенд: его можно поднять локально через Docker Compose, запустить Dagster-пайплайн, собрать Superset-дашборд и проверить результат через smoke-check команды.
+**English** | [Русский](README.ru.md)
 
-## Содержание
+An end-to-end data platform that collects DeFi yield data from several public APIs, normalizes it in PostgreSQL, scores every pool for data quality and risk, and serves the result as a ready-made Superset dashboard. The whole stack runs locally with Docker Compose.
 
-- [Что реализовано](#что-реализовано)
-- [Архитектура](#архитектура)
-- [Быстрый запуск](#быстрый-запуск)
-- [Интерфейсы](#интерфейсы)
-- [Поток данных](#поток-данных)
-- [Superset dashboard](#superset-dashboard)
-- [Дополнительные источники](#дополнительные-источники)
-- [Проверки](#проверки)
-- [Структура проекта](#структура-проекта)
-- [Документация](#документация)
+![Superset dashboard: top opportunities](docs/screenshots/superset-opportunities.png)
 
-## Что реализовано
+## Why
 
-- Docker Compose стенд для PostgreSQL, Dagster и Apache Superset.
-- Сквозной ETL-пайплайн на Dagster assets.
-- Источники доходности: DeFiLlama Yields API, Beefy API, Lido API и Morpho GraphQL API.
-- Дополнительные source-checks через The Graph и Ethereum JSON-RPC.
-- Аналитическое хранилище со слоями `raw`, `stg`, `int`, `mart`.
-- Идемпотентная загрузка raw payload-ов и upsert-операции в staging.
-- Enrichment слой с rolling-метриками, `quality_score`, `risk_level` и health-сигналами; пересборка выполняется в SQL по ограниченному окну истории.
-- BI-витрины для сравнения протоколов и поиска возможностей.
-- Superset dashboard с 12 графиками и 4 тематическими вкладками.
-- Read-only доступ Superset к аналитической базе через роль `superset_read`.
-- Unit-тесты, Ruff и MyPy для проверки критичной логики проекта.
+DeFi yields are spread across hundreds of protocols, and the raw numbers are misleading: some pools report an APY of 999,999% or more with zero liquidity. This project brings the sources into one model and answers three questions:
 
-## Архитектура
+- Where is the yield, by protocol and by chain?
+- Which numbers can be trusted, and which are outliers, illiquid, or incomplete?
+- Which pools look best once yield, liquidity, stability, and risk are weighed together?
 
-![Контекстная архитектура проекта](docs/image.png)
+One pipeline run on December 30, 2026:
 
-Основные сервисы:
+| Pools | Protocols | Chains | Dagster assets | Run time |
+| ---: | ---: | ---: | ---: | ---: |
+| 20,991 | 536 | 105 | 26 | 37 s |
 
-| Сервис | Назначение | URL / порт |
-| --- | --- | --- |
-| PostgreSQL | Хранилище analytics, Dagster storage и Superset metadata | `localhost:55432` |
-| Dagster webserver | UI для запуска и мониторинга assets | `http://localhost:3000` |
-| Dagster daemon | Выполнение schedule и фоновых процессов | internal |
-| Superset | BI-интерфейс и dashboard | `http://localhost:8088` |
-| Superset bootstrap | Одноразовое создание datasets, charts и dashboard | Docker profile `bootstrap` |
+## Architecture
 
-## Быстрый запуск
-
-### 1. Подготовить переменные окружения
-
-PowerShell:
-
-```powershell
-Copy-Item .env.example .env
+```mermaid
+flowchart LR
+    subgraph Sources
+        A[DeFiLlama]
+        B[Beefy]
+        C[Lido]
+        D[Morpho GraphQL]
+        E[The Graph]
+        F[Ethereum RPC]
+    end
+    subgraph Dagster["Dagster: hourly job"]
+        G[Extract and validate]
+        H[Normalize]
+        I[Enrich and score]
+    end
+    subgraph PG["PostgreSQL"]
+        R[(raw)] --> S[(stg)] --> N[(int)] --> M[(mart)]
+        Q[(mart.data_freshness)]
+    end
+    A & B & C & D --> G --> R
+    G --> H --> S
+    I --> N
+    E & F -. health checks .-> Q
+    M -->|read-only role| Z[Superset dashboard]
 ```
 
-Linux/macOS:
+| Layer | Contents |
+| --- | --- |
+| `raw` | Original API payloads with a hash and run ID, for traceability |
+| `stg` | Normalized protocols, chains, pools, and yield snapshots |
+| `int` | Snapshots enriched with rolling metrics, a quality score, and a risk level |
+| `mart` | BI tables: latest pools, daily yields, health signals, opportunities, source freshness |
+
+![Dagster asset graph](docs/screenshots/dagster-asset-graph.png)
+
+## Engineering highlights
+
+- **Idempotent loads.** Raw payloads are deduplicated by hash, staging tables are upserted, and pool IDs are deterministic. Reprocessing a batch does not create duplicates, and each new run adds one time-stamped snapshot per pool.
+- **Optional sources fail softly.** If Beefy, Lido, Morpho, The Graph, or the RPC endpoint is unavailable, the run continues and the problem is recorded in `mart.data_freshness`. DeFiLlama is the only required source.
+- **Heavy work stays in the database.** Rolling averages, deltas, and volatility are computed with SQL window functions over a bounded history window, so the Python worker never loads the full history.
+- **One contract for every source.** Each client converts its API into the same `ExtractBatch` model, so a new source needs no changes in enrichment or the dashboard.
+- **Least-privilege BI access.** Superset connects through a role that can only read.
+- **Dashboard as code.** One command creates the Superset connection, datasets, 12 charts, and the dashboard through the REST API.
+- **Checked on every push.** Ruff, MyPy, and Pytest run in GitHub Actions.
+
+## Scoring
+
+**Quality score (0–100).** Each snapshot starts at 100 and loses points for problems in the data:
+
+| Problem | Penalty |
+| --- | ---: |
+| TVL is missing or not positive | −45 |
+| APY is missing | −30 |
+| APY is above 100% | −25 |
+| APY moved by more than 15 points since the previous snapshot | −15 |
+| 7-day APY volatility is above 10 | −10 |
+| TVL is below $10,000 | −10 |
+
+The same rules set the risk level: `low`, `medium`, or `high`.
+
+**Opportunity score (0–100).** This combines APY (up to 35 points, flat above 15% APY), quality (30), liquidity (15), and stability (10), plus 5 for stablecoin pools, minus penalties for risk and sudden APY moves. Pools are then grouped into `core` (75 and above), `promising` (55 and above), `speculative` (35 and above), and `watchlist`.
+
+This is a transparent heuristic for exploring data, not financial advice.
+
+## Dashboard
+
+**Yield Overview:** pool count, total TVL, and average APY by chain. Averages cap APY at 100% so that a few extreme pools do not distort them.
+
+![Yield Overview tab](docs/screenshots/superset-yield-overview.png)
+
+**Protocol Comparison:** yield, quality, and high-risk pools by protocol and chain.
+
+![Protocol Comparison tab](docs/screenshots/superset-protocol-comparison.png)
+
+**Risk & Quality:** health signals, quality scores, and risk levels.
+
+![Risk and Quality tab](docs/screenshots/superset-risk-quality.png)
+
+The screenshots come from a fresh install after a single run. The trend charts fill in as hourly snapshots accumulate.
+
+## Quick start
+
+You need Docker with Compose and GNU Make. API keys are not required.
 
 ```bash
-cp .env.example .env
+git clone https://github.com/AmaliNur/defi-yield-aggregator.git
+cd defi-yield-aggregator
+cp .env.example .env           # PowerShell: Copy-Item .env.example .env
+
+make up                        # build and start the stack
+make run-etl                   # load data and build the marts
+make bootstrap-superset        # create the dashboard
+make verify-demo               # check services, tests, row counts, and the dashboard
 ```
 
-Файл `.env` уже содержит рабочие demo-значения. Реальные API keys добавляются только туда и не должны попадать в git.
-
-### 2. Поднять Docker-стенд
-
-```powershell
-docker compose up --build -d
-```
-
-Проверить состояние контейнеров:
-
-```powershell
-docker compose ps
-```
-
-### 3. Применить схему, если стенд уже запускался раньше
-
-Если PostgreSQL volume был создан до последних изменений схемы, выполните:
-
-```powershell
-make apply-schema
-```
-
-Для полностью чистого первого запуска этот шаг обычно не нужен: DDL-скрипты применяются автоматически при инициализации PostgreSQL.
-
-### 4. Запустить ETL
-
-```powershell
-make run-etl
-```
-
-Команда запускает Dagster job `hourly_defillama_sync`, который материализует все assets: DeFiLlama, The Graph/RPC checks, staging, enrichment и mart-витрины.
-
-### 5. Собрать Superset dashboard
-
-```powershell
-make bootstrap-superset
-```
-
-Bootstrap создает подключение к analytics DB, datasets, 12 charts и dashboard `DeFi Yield Aggregator`.
-
-### 6. Проверить demo-стенд
-
-```powershell
-make verify-demo
-```
-
-Проверка включает состояние Docker services, unit-тесты, наличие данных в `stg/int/mart` и количество объектов Superset.
-
-## Интерфейсы
-
-| Интерфейс | Адрес | Примечание |
+| Service | Address | Default login |
 | --- | --- | --- |
-| Dagster UI | `http://localhost:3000` | Asset graph, runs, schedules |
-| Superset | `http://localhost:8088` | Логин `admin`, пароль `admin` по умолчанию |
-| PostgreSQL | `localhost:55432` | Пользователь `postgres`, пароль `postgres` для локальной диагностики |
+| Superset | http://localhost:8088 | `admin` / `admin` |
+| Dagster | http://localhost:3000 | none |
+| PostgreSQL | `localhost:55432` | `postgres` / `postgres` |
 
-При ручной проверке удобно сначала открыть Dagster, убедиться в успешном run, затем перейти в Superset dashboard.
+These credentials are for local use only. Change them in `.env` and `docker-compose.yml` before exposing the stack.
 
-## Поток данных
+To load data every hour, run `make start-schedule`. To enable the optional The Graph check, add `THEGRAPH_API_KEY` to `.env`. After updating an existing installation, run `make apply-schema`.
 
-```text
-DeFiLlama API
-    -> raw.defillama_pool_payloads
-    -> stg.protocols
-    -> stg.chains
-    -> stg.pools
-    -> stg.yield_snapshots
-    -> int.yield_snapshots_enriched
-    -> mart.pool_latest
-    -> mart.pool_yield_daily
-    -> mart.protocol_yield_daily
-    -> mart.pool_health_signals
-    -> mart.pool_opportunities_latest
-    -> mart.data_freshness
-    -> Superset dashboard
+![Successful Dagster run](docs/screenshots/dagster-run.png)
 
-Beefy API / Lido API / Morpho GraphQL API
-    -> raw.defillama_pool_payloads
-    -> stg.protocols
-    -> stg.chains
-    -> stg.pools
-    -> stg.yield_snapshots
-    -> int.yield_snapshots_enriched
-    -> mart-витрины
+## Development
 
-The Graph / Ethereum RPC
-    -> raw Dagster context assets
-    -> mart.data_freshness
-```
-
-Слои хранилища:
-
-| Слой | Назначение |
-| --- | --- |
-| `raw` | Сохранение исходного payload-а для трассируемости и воспроизводимости |
-| `stg` | Нормализованные справочники и факты без сложной аналитики |
-| `int` | Обогащенные snapshot-ы с quality/risk логикой |
-| `mart` | Готовые BI-витрины для Superset и demo-checks |
-
-## Superset dashboard
-
-Dashboard называется `DeFi Yield Aggregator` и состоит из 4 вкладок:
-
-| Вкладка | Что Показывает |
-| --- | --- |
-| Yield Overview | Количество пулов, общий TVL, средняя APY по сетям, динамика APY |
-| Protocol Comparison | Сравнение протоколов и сетей по доходности, качеству и риску |
-| Risk & Quality | Health-сигналы, уровни риска и распределение quality score |
-| Opportunities | Top opportunities и bucket-ы `core`, `promising`, `speculative`, `watchlist` |
-
-Superset подключается к аналитическим витринам через read-only DSN:
-
-```dotenv
-SUPERSET_ANALYTICS_DB_URI=postgresql+psycopg2://superset_read:superset_read@postgres:5432/analytics
-```
-
-## Дополнительные источники
-
-DeFiLlama остается базовым источником доходностей, но пайплайн также загружает нормализованные данные из Beefy API, Lido API и Morpho GraphQL API. Эти источники пишутся в те же `stg.pools` и `stg.yield_snapshots`, поэтому downstream enrichment и BI-витрины работают без изменения схемы.
-
-The Graph и Ethereum RPC добавлены как безопасное расширение: они проверяют доступность внешних источников и записывают результат в `mart.data_freshness`, не ломая основной ETL при ошибках.
-`mart.data_freshness` остается служебной таблицей для администратора и не выводится в публичный Superset dashboard.
-
-### Beefy API
-
-Beefy загружается из публичных endpoint-ов `/vaults`, `/apy` и `/tvl`. По умолчанию берется до 2000 активных или завершенных vaults, APY нормализуется в проценты, TVL сопоставляется с vault id, а экстремальные значения ограничиваются диапазоном существующей SQL-схемы.
-
-### Morpho GraphQL
-
-Morpho загружается через публичный GraphQL endpoint `https://api.morpho.org/graphql`. По умолчанию берутся vaults по сетям Ethereum и Base (`MORPHO_CHAIN_IDS=1,8453`), затем данные приводятся к общей модели пулов и snapshot-ов.
-
-### Lido API
-
-Lido загружается через публичный read-only endpoint `https://eth-api.lido.fi/v1/protocol/steth/apr/sma`. Основной сигнал - 7-дневная SMA APR для stETH; stats/price endpoints используются как необязательное обогащение TVL.
-
-### Ethereum RPC
-
-По умолчанию используется публичный RPC endpoint:
-
-```dotenv
-RPC_ETHEREUM_URL=https://ethereum-rpc.publicnode.com
-RPC_CHAIN_NAME=ethereum
-```
-
-Пайплайн выполняет JSON-RPC метод `eth_blockNumber` и сохраняет текущую высоту блока.
-
-### The Graph
-
-Можно использовать прямой GraphQL URL:
-
-```dotenv
-THEGRAPH_GRAPHQL_URL=https://example-subgraph-endpoint/graphql
-```
-
-Либо gateway-режим:
-
-```dotenv
-THEGRAPH_GATEWAY_URL=https://gateway.thegraph.com/api
-THEGRAPH_API_KEY=your_subgraph_studio_api_key
-THEGRAPH_SUBGRAPH_ID=5zvR82QoaXYFyDEKLZ9t6v9adgnptxYpKpSbxtgVENFV
-```
-
-Если ключ не настроен или endpoint возвращает ошибку, Dagster job продолжит работу, а в `mart.data_freshness` появится статус `warning_not_configured` или `warning_error`.
-
-## Проверки
-
-Основные проверки запускаются внутри Docker-образа проекта:
-
-```powershell
+```bash
 docker compose exec -T dagster-code python -m pytest
 docker compose exec -T dagster-code python -m ruff check src tests
 docker compose exec -T dagster-code python -m mypy src
 ```
 
-Полный demo smoke-check:
-
-```powershell
-make verify-demo
-```
-
-Полезные Makefile-команды:
-
-| Команда | Назначение |
-| --- | --- |
-| `make up` | Собрать и поднять стек |
-| `make down` | Остановить стек |
-| `make logs` | Смотреть логи сервисов |
-| `make apply-schema` | Применить DDL к существующему PostgreSQL volume |
-| `make run-etl` | Запустить Dagster ETL job |
-| `make start-schedule` | Включить hourly schedule |
-| `make bootstrap-superset` | Создать Superset dashboard |
-| `make verify-demo` | Проверить демо-стенд end-to-end |
-
-## Структура проекта
-
 ```text
-conf/
-  dagster/                 Dagster home и workspace config
-  superset/                Superset config
-
-scripts/
-  bootstrap_superset.py    Автоматическое создание datasets, charts и dashboard
-  analytics_snapshot_report.sql
-  extract_pdf_text.py
-
-sql/init/
-  00-bootstrap-roles.sql
-  01-create-databases.sql
-  02-analytics-schema.sql
-  03-analytics-int-layer.sql
-  04-analytics-comparison-layer.sql
-  05-superset-read-access.sql
-
 src/defi_yield_aggregator/
-  assets/                  Dagster assets
-  clients/                 DeFiLlama, Beefy, Lido, Morpho, The Graph и RPC clients
-  models/                  Pydantic-модели
-  repository/              SQL-запись и пересборка витрин
-  transforms/              Нормализация, enrichment, scoring
-  settings.py              Конфигурация через env vars
-
-tests/                     Unit-тесты
+  assets/        Dagster assets
+  clients/       API, GraphQL, and RPC clients
+  models/        Pydantic models
+  transforms/    Normalization and scoring
+  repository/    SQL writes and mart rebuilds
+sql/init/        Database roles and schema
+scripts/         Superset bootstrap and a report query
+conf/            Dagster and Superset configuration
+tests/           Unit tests
 ```
 
-## Документация
+The [technical documentation](docs/technical_documentation.md) (in Russian) covers the data model, all assets, configuration, and operations.
 
-Подробное техническое описание находится здесь:
+## Limitations and next steps
 
-```text
-docs/technical_documentation.md
-```
+- Total TVL is a sum across sources. A position can be counted twice, for example when both DeFiLlama and Beefy report it. Cross-source deduplication is the next modeling step.
+- The enriched layer and marts cover the last 8 days by default (`ENRICHMENT_LOOKBACK_DAYS`). Older snapshots stay in `stg`.
+- The quality rules exist in SQL for the pipeline and in Python for unit tests. An integration test against PostgreSQL would guarantee that they stay in sync.
+- Monitoring is limited to the Dagster UI and the freshness table. Alerts are not implemented.
 
-В документе описаны архитектура, модель данных, Dagster assets, Superset bootstrap, логика quality/risk/opportunity score, эксплуатационные команды и ограничения текущей версии.
+## License
 
-## Статус
-
-Проект готов для ВКР/демо: стек поднимается в Docker, данные загружаются из DeFiLlama, Beefy, Lido и Morpho, витрины пересобираются, dashboard создается автоматически, дополнительные источники контролируются через `mart.data_freshness`, а воспроизводимость подтверждается `make verify-demo`.
+[MIT](LICENSE)
