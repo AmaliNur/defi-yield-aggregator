@@ -1,4 +1,4 @@
-"""Настройка Apache Superset для демо.
+"""Автоматическая настройка Apache Superset: подключение, датасеты, графики и дашборд.
 
 Запуск:
     python bootstrap_superset.py
@@ -65,6 +65,26 @@ CHART_NAMES = [
     "Top Opportunities",
     "Opportunity Buckets",
     "ETL Data Freshness",
+]
+
+# Разметка вкладок: каждая строка - список пар (имя графика, ширина) и высота.
+# Сумма ширин в строке не превышает 12 колонок сетки Superset.
+DASHBOARD_LAYOUT: list[tuple[str, list[tuple[list[tuple[str, int]], int]]]] = [
+    ("Yield Overview", [
+        ([("Total Pools Monitored", 6), ("Total TVL (USD)", 6)], 16),
+        ([("Average APY by Chain", 7), ("Daily Average APY Trend", 5)], 54),
+    ]),
+    ("Protocol Comparison", [
+        ([("Protocol Comparison", 7), ("Pool Count by Protocol", 5)], 60),
+        ([("Protocol APY Over Time", 12)], 50),
+    ]),
+    ("Risk & Quality", [
+        ([("Health Signal Distribution", 5), ("Quality Score Distribution", 7)], 50),
+        ([("Risk Level by Protocol", 12)], 54),
+    ]),
+    ("Opportunities", [
+        ([("Top Opportunities", 8), ("Opportunity Buckets", 4)], 70),
+    ]),
 ]
 
 
@@ -190,8 +210,9 @@ class SupersetClient:
 
     # -- дашборд ------------------------------------------------------------
 
-    def create_dashboard(self, title: str, chart_ids: list[int]) -> int:
-        position = {
+    def create_dashboard(self, title: str, charts: dict[str, int]) -> int:
+        tab_ids = [f"TAB-{index}" for index in range(1, len(DASHBOARD_LAYOUT) + 1)]
+        position: dict = {
             "DASHBOARD_VERSION_KEY": "v2",
             "ROOT_ID": {"type": "ROOT", "id": "ROOT_ID", "children": ["GRID_ID"]},
             "GRID_ID": {"type": "GRID", "id": "GRID_ID", "children": ["TABS-main"]},
@@ -199,39 +220,33 @@ class SupersetClient:
                 "type": "HEADER", "id": "HEADER_ID",
                 "meta": {"text": title},
             },
-            "TABS-main": {
-                "type": "TABS", "id": "TABS-main",
-                "children": ["TAB-1", "TAB-2", "TAB-3", "TAB-4"],
-            },
+            "TABS-main": {"type": "TABS", "id": "TABS-main", "children": tab_ids},
         }
 
-        tabs = [
-            ("TAB-1", "Yield Overview", chart_ids[0:4]),
-            ("TAB-2", "Protocol Comparison", chart_ids[4:7]),
-            ("TAB-3", "Risk & Quality", chart_ids[7:10]),
-            ("TAB-4", "Opportunities", chart_ids[10:12]),
-        ]
-
-        for tab_id, tab_text, tab_charts in tabs:
+        for tab_id, (tab_text, rows) in zip(tab_ids, DASHBOARD_LAYOUT, strict=True):
             row_ids = []
-            for i, cid in enumerate(tab_charts):
-                row_id = f"ROW-{tab_id}-{i}"
-                comp_id = f"CHART-{cid}"
+            for row_index, (row_charts, height) in enumerate(rows):
+                row_id = f"ROW-{tab_id}-{row_index}"
                 row_ids.append(row_id)
+                chart_components = []
+                for chart_name, width in row_charts:
+                    chart_id = charts[chart_name]
+                    comp_id = f"CHART-{chart_id}"
+                    chart_components.append(comp_id)
+                    position[comp_id] = {
+                        "type": "CHART", "id": comp_id,
+                        "meta": {
+                            "chartId": chart_id,
+                            "width": width,
+                            "height": height,
+                            "sliceName": chart_name,
+                        },
+                        "children": [],
+                    }
                 position[row_id] = {
                     "type": "ROW", "id": row_id,
-                    "children": [comp_id],
+                    "children": chart_components,
                     "meta": {"background": "BACKGROUND_TRANSPARENT"},
-                }
-                position[comp_id] = {
-                    "type": "CHART", "id": comp_id,
-                    "meta": {
-                        "chartId": cid,
-                        "width": 12,
-                        "height": 50,
-                        "sliceName": "",
-                    },
-                    "children": [],
                 }
             position[tab_id] = {
                 "type": "TAB", "id": tab_id,
@@ -255,47 +270,49 @@ class SupersetClient:
 # ---------------------------------------------------------------------------
 
 
-def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
-    """Создать все графики и вернуть их id."""
-    mk = client.create_chart
+def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> dict[str, int]:
+    """Создать все графики и вернуть соответствие имени и id."""
     pl = ds["pool_latest"]
     pyd = ds["pool_yield_daily"]
     prd = ds["protocol_yield_daily"]
     phs = ds["pool_health_signals"]
     po = ds["pool_opportunities_latest"]
 
-    ids = []
+    charts: dict[str, int] = {}
+
+    def add(ds_id: int, name: str, viz_type: str, params: dict) -> None:
+        charts[name] = client.create_chart(ds_id, name, viz_type, params)
 
     # ── Вкладка 1: обзор доходности ───────────────────────────────────────
 
-    ids.append(mk(pl, "Total Pools Monitored", "big_number_total", {
+    add(pl, "Total Pools Monitored", "big_number_total", {
         "metric": _sql("COUNT(pool_id)", "Total Pools"),
         "subheader": "pools tracked",
-    }))
+    })
 
-    ids.append(mk(pl, "Total TVL (USD)", "big_number_total", {
+    add(pl, "Total TVL (USD)", "big_number_total", {
         "metric": _sql("SUM(tvl_usd)", "Total TVL"),
         "subheader": "total value locked",
         "y_axis_format": "$,.0f",
-    }))
+    })
 
-    ids.append(mk(pl, "Average APY by Chain", "dist_bar", {
-        "metrics": [_sql("AVG(apy_total)", "Avg APY")],
+    add(pl, "Average APY by Chain", "dist_bar", {
+        "metrics": [_capped_avg("apy_total")],
         "groupby": ["chain_slug"],
         "row_limit": 25,
-    }))
+    })
 
-    ids.append(mk(pyd, "Daily Average APY Trend", "line", {
-        "metrics": [_sql("AVG(avg_apy_total)", "Avg APY")],
+    add(pyd, "Daily Average APY Trend", "line", {
+        "metrics": [_capped_avg("avg_apy_total")],
         "granularity_sqla": "snapshot_date",
         "time_grain_sqla": "P1D",
         "time_range": "No filter",
         "groupby": [],
-    }))
+    })
 
     # ── Вкладка 2: сравнение протоколов ───────────────────────────────────
 
-    ids.append(mk(prd, "Protocol Comparison", "table", {
+    add(prd, "Protocol Comparison", "table", {
         "metrics": [
             _sql("SUM(pool_count)", "Pools"),
             _sql("AVG(avg_apy_total_capped)", "Avg APY"),
@@ -305,47 +322,47 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         "groupby": ["protocol_slug", "chain_slug"],
         "row_limit": 50,
         "order_desc": True,
-    }))
+    })
 
-    ids.append(mk(prd, "Protocol APY Over Time", "line", {
+    add(prd, "Protocol APY Over Time", "line", {
         "metrics": [_sql("AVG(avg_apy_total_capped)", "Avg APY")],
         "granularity_sqla": "snapshot_date",
         "time_grain_sqla": "P1D",
         "time_range": "No filter",
         "groupby": ["protocol_slug"],
         "row_limit": 10,
-    }))
+    })
 
-    ids.append(mk(pl, "Pool Count by Protocol", "pie", {
+    add(pl, "Pool Count by Protocol", "pie", {
         "metric": _sql("COUNT(pool_id)", "Pools"),
         "groupby": ["protocol_slug"],
         "row_limit": 15,
         "donut": True,
-    }))
+    })
 
     # ── Вкладка 3: риск и качество ────────────────────────────────────────
 
-    ids.append(mk(phs, "Health Signal Distribution", "pie", {
+    add(phs, "Health Signal Distribution", "pie", {
         "metric": _sql("COUNT(pool_id)", "Pools"),
         "groupby": ["health_signal"],
         "donut": True,
-    }))
+    })
 
-    ids.append(mk(phs, "Risk Level by Protocol", "dist_bar", {
+    add(phs, "Risk Level by Protocol", "dist_bar", {
         "metrics": [_sql("COUNT(pool_id)", "Pools")],
         "groupby": ["protocol_slug"],
         "columns": ["risk_level"],
         "row_limit": 15,
-    }))
+    })
 
-    ids.append(mk(phs, "Quality Score Distribution", "dist_bar", {
+    add(phs, "Quality Score Distribution", "dist_bar", {
         "metrics": [_sql("COUNT(pool_id)", "Pools")],
         "groupby": ["quality_score"],
-    }))
+    })
 
     # ── Вкладка 4: возможности ────────────────────────────────────────────
 
-    ids.append(mk(po, "Top Opportunities", "table", {
+    add(po, "Top Opportunities", "table", {
         "metrics": [
             _sql("MAX(opportunity_score)", "Score"),
             _sql("MAX(apy_total)", "APY"),
@@ -358,19 +375,27 @@ def create_all_charts(client: SupersetClient, ds: dict[str, int]) -> list[int]:
         ],
         "row_limit": 25,
         "order_desc": True,
-    }))
+    })
 
-    ids.append(mk(po, "Opportunity Buckets", "pie", {
+    add(po, "Opportunity Buckets", "pie", {
         "metric": _sql("COUNT(pool_id)", "Pools"),
         "groupby": ["opportunity_bucket"],
         "donut": True,
-    }))
+    })
 
-    return ids
+    return charts
 
 
 def _sql(expr: str, label: str) -> dict:
     return {"expressionType": "SQL", "sqlExpression": expr, "label": label}
+
+
+def _capped_avg(column: str) -> dict:
+    """Средняя APY с потолком 100%, как в mart.protocol_yield_daily.
+
+    Без ограничения единичные пулы с APY в сотни тысяч процентов искажают среднее.
+    """
+    return _sql(f"AVG(LEAST(COALESCE({column}, 0), 100))", "Avg APY, cap 100%")
 
 
 def link_slices_to_dashboard(dashboard_id: int, chart_ids: list[int]) -> None:
@@ -432,13 +457,13 @@ def main() -> None:
         ds_ids[table] = client.ensure_dataset(db_id, schema, table)
 
     # 3. Создать графики заново.
-    chart_ids = create_all_charts(client, ds_ids)
+    charts = create_all_charts(client, ds_ids)
 
     # 4. Дашборд.
-    dash_id = client.create_dashboard(DASHBOARD_TITLE, chart_ids)
+    dash_id = client.create_dashboard(DASHBOARD_TITLE, charts)
 
     # 5. Связать графики с дашбордом.
-    link_slices_to_dashboard(dash_id, chart_ids)
+    link_slices_to_dashboard(dash_id, list(charts.values()))
 
     log.info("Настройка завершена. Дашборд доступен здесь: %s", SUPERSET_URL)
 
